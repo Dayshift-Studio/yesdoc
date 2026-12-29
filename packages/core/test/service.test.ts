@@ -51,7 +51,7 @@ test.after(() => rmSync(home, { recursive: true, force: true }));
 const sealKey = fileSealKey({ dir: join(home, "key") });
 const finalSealKey = fileSealKey({ dir: join(home, "final-key"), commonName: "Completed agreements" });
 
-function setup(options: Pick<ServiceOptions, "demo" | "finalSealKey" | "useFinalSeal"> & { store?: Store; clock?: { t: number } } = {}) {
+function setup(options: Pick<ServiceOptions, "demo" | "finalSealKey" | "useFinalSeal" | "onFinalSealFallback"> & { store?: Store; clock?: { t: number } } = {}) {
   const store = options.store ?? new SqliteStore(":memory:");
   const sent: CodeMessage[] = [];
   const clock = options.clock ?? { t: Date.parse("2026-12-01T18:00:00Z") };
@@ -60,6 +60,7 @@ function setup(options: Pick<ServiceOptions, "demo" | "finalSealKey" | "useFinal
     sealKey,
     finalSealKey: options.finalSealKey,
     useFinalSeal: options.useFinalSeal,
+    onFinalSealFallback: options.onFinalSealFallback,
     sender: options.demo ? undefined : { send: async (m) => void sent.push(m) },
     demo: options.demo,
     sealedBy: "the test install",
@@ -723,6 +724,43 @@ test("a receipt after a signed price cut distinguishes the old invoice from the 
   assert.doesNotMatch(words, /Still owing on invoice/);
   assert.equal(sha256(await service.statementPdf(docId, "invoice", 1)), original.sealed);
   await assert.rejects(service.recordPayment(docId, original.i, { amountCents: 3251 }), fails("over_total"));
+});
+
+test("when the completed-copy key can't seal, the person still signs under the standard seal and the record says so", async () => {
+  const told: { docId: string; reason: string }[] = [];
+  const failing = (error: Error) => ({
+    identity: async () => {
+      const real = await finalSealKey.identity();
+      return { certificateChainPem: real.certificateChainPem, sign: async () => { throw error; } };
+    },
+  });
+  const { service, lastCode, store } = setup({
+    finalSealKey: failing(new YesdocError("seal_unavailable", "allowance used up")),
+    onFinalSealFallback: async (info) => void told.push(info),
+  });
+  const { docId } = await service.create(draft);
+  await service.freeze(docId, 1);
+  const { challengeId } = await service.requestCode(docId, 1);
+  await service.sign(docId, { challengeId, code: lastCode(), typedName: "Sam Rivera", mark, agree: true });
+  assert.equal((await service.state(docId)).status, "signed");
+  const checked = await service.check(await service.sealedPdf(docId));
+  assert.equal(checked.seal, "intact");
+  assert.equal(checked.certificate, await service.sealCertificate());
+  const line = (await service.audit(docId)).lines.at(-1)!;
+  assert.equal(line.kind, "signed");
+  assert.equal(line.data.sealUsed, "standard");
+  assert.equal(told.length, 1);
+  assert.equal(told[0]!.docId, docId);
+  assert.match(told[0]!.reason, /allowance used up/);
+  void store;
+
+  // Someone else signing at the same moment still stops this signature.
+  const busy = setup({ finalSealKey: failing(new YesdocError("seal_in_progress", "busy")) });
+  const second = await busy.service.create(draft);
+  await busy.service.freeze(second.docId, 1);
+  const request = await busy.service.requestCode(second.docId, 1);
+  await assert.rejects(busy.service.sign(second.docId, { challengeId: request.challengeId, code: busy.lastCode(), typedName: "Sam Rivera", mark, agree: true }), fails("seal_in_progress"));
+  assert.equal((await busy.service.state(second.docId)).status, "frozen");
 });
 
 test("a signed document is invoiced and paid on the same log, each as its own sealed PDF", async () => {

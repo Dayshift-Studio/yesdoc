@@ -114,13 +114,18 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
   const sealKey = pemSealKey(need("YESDOC_SEAL_PEM", "Keep an independent default key for standard copies.").replace(/\\n/g, "\n"));
   const finalSealKey = policy ? meterKey(sealKeyFrom(env, need), store, policy.period, async text => {
     await mailer!.send({ from: from!, to: founderEmail!, timeoutMs: 3000, subject: "YesDoc · Review paid seal usage",
-      text: text + "\n\nReview provider usage and the approved limit before more agreements are signed. At the limit, paid signing pauses.\n\n" + publicUrl + "/business/usage" });
+      text: text + "\n\nReview provider usage and the approved limit before more agreements are signed. At the limit, completed copies use the standard seal.\n\n" + publicUrl + "/business/usage" });
   }) : undefined;
   const timestamp = env.YESDOC_TIMESTAMP_URL?.trim() || DEFAULT_TIMESTAMP_URL;
   const timestampUrl = timestamp === "off" ? undefined : timestamp;
   const sealedBy = env.YESDOC_SEALED_BY?.trim() || `the yesdoc install at ${new URL(publicUrl).host}`;
   const reads = store.plainReads();
-  const service: SigningService = new SigningService({ store, sealKey, finalSealKey, useFinalSeal: policy?.useFinalSeal, sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, timestampUrl, timeZone: env.YESDOC_TIME_ZONE?.trim() || localZone, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
+  const service: SigningService = new SigningService({ store, sealKey, finalSealKey, useFinalSeal: policy?.useFinalSeal,
+    onFinalSealFallback: policy ? async ({ docId, n, title, reason }) => {
+      await mailer!.send({ from: from!, to: founderEmail!, timeoutMs: 3000, subject: "YesDoc · A completed copy used the standard seal",
+        text: `"${title}" (version ${n}) was signed, but the completed-copy certificate couldn't seal it, so it carries the standard seal.\n\nReason: ${reason}\n\nCheck the allowance and the provider before more agreements are signed.\n\n${publicUrl}/business/usage\n${publicUrl}/d/${docId}` });
+    } : undefined,
+    sender, demo, sealedBy, verifyUrl: `${publicUrl}/check`, timestampUrl, timeZone: env.YESDOC_TIME_ZONE?.trim() || localZone, decide: decideFromEnv(env), plainRead: plainReadMark(reads, store, () => service) });
   const reviewer = reviewerFrom(env.YESDOC_REVIEWER, businessKey);
   const app = createApp({
     ...(stripe ? { stripe } : {}),

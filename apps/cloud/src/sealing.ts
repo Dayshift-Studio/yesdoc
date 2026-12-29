@@ -43,7 +43,7 @@ export function meterKey(key: SealKey, store: ConvexStore, period: SealPeriod, w
             return null;
           });
           if (slot === "changed") throw new YesdocError("seal_in_progress", "This agreement has changed or is already being signed. Refresh the page to see the latest copy.");
-          if (!slot) throw new YesdocError("seal_unavailable", "We couldn't seal this agreement. Please contact support and try again later.");
+          if (!slot) throw new YesdocError("seal_unavailable", "The paid seal allowance is used up, outside its period, or couldn't be checked.");
           let returned = false;
           try {
             const answer = await identity.sign!(data);
