@@ -1148,6 +1148,13 @@ export function createConnector(options: ConnectorOptions) {
   }
 
   /** A draft made from an agreement already sent, proposed: a revision, or a change order once it is signed. */
+  /** What sending this does to signatures already given. */
+  const standsNow = (kind: "change" | "revise", current: Doc, state: DocState) => {
+    if (kind === "change") return "The signed version stands until the client signs the change.";
+    const signed = current.signers.filter((one) => state.version?.signatures.some((given) => given.signer === one.id)).map((one) => one.name);
+    return signed.length ? `${inList(signed)} already signed. Once this is sent, everyone signs again.` : "";
+  };
+
   async function proposeChanged(from: Draft, got: { doc: Doc; input: DocInput }, owner: string, note: string, stableId?: string): Promise<ToolResult> {
     const docId = from.revises!.docId;
     await theirs(docId, owner);
@@ -1166,10 +1173,11 @@ export function createConnector(options: ConnectorOptions) {
     const audience = await deliveryFor(owner, got.doc);
     const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
     const warnings = warningsFor(got.doc, today(), state.stepPayments);
+    const standing = standsNow(kind, current, state);
     return sendable(said(
       [
         `Saved as a ${what}. A Send button is now on the live page the person has open (${liveUrl(from.id)}); the same proposal is also at ${reviewUrl(kept.id)}.`,
-        kind === "change" ? "The signed version stands until the client signs the change." : "",
+        standing,
         "",
         audience.text,
         "What would change:",
@@ -1192,7 +1200,7 @@ export function createConnector(options: ConnectorOptions) {
         ...(warnings.length ? { warnings } : {}),
         preview: previewOf(got.doc, shown, todo, {
           ...await letterhead(owner, got.doc),
-          ...(kind === "change" ? { status: "The signed version stands until the client signs the change." } : {}),
+          ...(standing ? { status: standing } : {}),
           changes: changed.map((change) => change.say),
           reviewUrl: reviewUrl(kept.id),
         }),
@@ -2120,10 +2128,11 @@ export function createConnector(options: ConnectorOptions) {
         const audience = await deliveryFor(owner, got.doc);
         const what = kind === "change" ? "change order" : state.change ? `revision of change order ${state.change.k}` : "revision";
         const warnings = warningsFor(got.doc, today(), state.stepPayments);
+        const standing = standsNow(kind, current, state);
         return sendable(said(
           [
             `Saved as a ${what}. A person at the business reviews it and presses Send here: ${reviewUrl(kept.id)}`,
-            kind === "change" ? "The signed version stands until the client signs the change." : "",
+            standing,
             "",
             audience.text,
             "What would change:",
@@ -2144,7 +2153,7 @@ export function createConnector(options: ConnectorOptions) {
             ...(warnings.length ? { warnings } : {}),
             preview: previewOf(got.doc, shown, todo, {
               ...await letterhead(owner, got.doc),
-              ...(kind === "change" ? { status: "The signed version stands until the client signs the change." } : {}),
+              ...(standing ? { status: standing } : {}),
               changes: changed.map((change) => change.say),
               reviewUrl: reviewUrl(kept.id),
             }),

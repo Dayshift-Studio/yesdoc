@@ -730,3 +730,18 @@ test("the sender hears when an email comes back, and can try again", async (t) =
   assert.equal((await post(bounced(invite.tags), { id: "msg_3" })).status, 200);
   assert.equal(heard(k).length, 1);
 });
+
+test("a revision proposed in chat gives its total, and warns that signatures already given are lost", async (t) => {
+  const k = await setup(t, undefined, [], [samSigner, kitSigner], { from: studio });
+  const { id: _id, ...doc } = (await k.service.doc(k.documentId)).doc;
+  const propose = (title: string) => k.call("propose_revision", { documentId: k.documentId, document: { ...doc, title }, note: "Stairs too." });
+  assert.doesNotMatch((await propose("Deck and stairs")).content[0].text, /already signed/);
+  await k.service.freeze(k.documentId, 1);
+  const { challengeId } = await k.service.requestCode(k.documentId, 1, "sam");
+  const code = /^\s{4}(\d{6})$/m.exec(k.mailer.sent.at(-1)!.text)![1]!;
+  await k.service.sign(k.documentId, { challengeId, code, typedName: samSigner.name, mark: [[[10, 10], [200, 120], [400, 40]]], agree: true });
+  const { content, structuredContent } = await propose("Deck, stairs and rail");
+  assert.match(content[0].text, /Sam Okafor already signed\. Once this is sent, everyone signs again\./);
+  assert.match(structuredContent.preview.status, /everyone signs again/);
+  assert.deepEqual([structuredContent.totalCents, structuredContent.currency], [420000, "CAD"]);
+});
