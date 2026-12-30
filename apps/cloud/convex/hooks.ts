@@ -27,7 +27,7 @@ export function eventFor(kind: string, data: string) {
   switch (kind) {
     case "asked": {
       const ask = JSON.parse(data);
-      return ask.signerId || ask.draft ? "change.requested" : "question.received";
+      return ask.declines ? "agreement.declined" : ask.signerId || ask.draft ? "change.requested" : "question.received";
     }
     case "ask.withdrawn": return "request.withdrawn";
     case "revised": return "agreement.revised";

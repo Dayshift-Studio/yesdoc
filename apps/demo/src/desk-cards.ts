@@ -42,14 +42,15 @@ export function agreementRow(one: {
   documentId: string; title: string; to: string; at: string; page: string;
   standing: "withdrawn" | "expired" | "signed" | "change" | "out";
   outstanding: { id: string; name: string; status: string; deliveryFailed?: boolean }[];
-  signedSoFar: number; signers: number; asks: number; term?: { what: string; waiting?: boolean };
+  signedSoFar: number; signers: number; asks: number; declined?: boolean; term?: { what: string; waiting?: boolean };
   focus?: string; balance?: string; total?: string; remind?: { rev: number }; reminding?: boolean;
 }): DeskRow {
   const failed = one.outstanding.filter((s) => s.deliveryFailed).map((s) => s.name);
   const targets = one.outstanding.filter((s) => s.status === "up next");
   const next = targets.map((s) => s.name);
   const needs: [string, string] | undefined =
-    one.asks ? [one.asks === 1 ? "asked for something" : `${one.asks} requests waiting`, "Reply"]
+    one.declined ? ["declined", "Open"]
+    : one.asks ? [one.asks === 1 ? "asked for something" : `${one.asks} requests waiting`, "Reply"]
     : one.term?.waiting ? [lower(one.term.what), "Decide"]
     : failed.length ? [`email to ${names(failed)} didn’t go`, "Check"]
     : one.focus && !/ due today$/.test(one.focus) ? [one.focus, "Open"]

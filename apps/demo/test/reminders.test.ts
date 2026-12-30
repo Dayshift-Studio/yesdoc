@@ -12,11 +12,12 @@ import test, { type TestContext } from "node:test";
 
 import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore } from "@yesdoc/core";
 
+import { termReviews } from "../../../packages/core/src/term-actions.ts";
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex, sqliteDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
 import { dueAfter, nextDue } from "../src/reminders.ts";
-import { holdsPayReminders, holdsReminders, holdsUnsigned } from "./reminders-store.ts";
+import { holdsPayReminders, holdsReminders, holdsTermDates, holdsUnsigned } from "./reminders-store.ts";
 
 test("a due reminder goes to one run only in the local indexes", async () => {
   await holdsReminders(memoryDocIndex());
@@ -25,6 +26,8 @@ test("a due reminder goes to one run only in the local indexes", async () => {
   await holdsPayReminders(sqliteDocIndex(new DatabaseSync(":memory:")));
   await holdsUnsigned(memoryDocIndex());
   await holdsUnsigned(sqliteDocIndex(new DatabaseSync(":memory:")));
+  await holdsTermDates(memoryDocIndex());
+  await holdsTermDates(sqliteDocIndex(new DatabaseSync(":memory:")));
 });
 
 test("the next one is counted from the last email and never set in the past", () => {
@@ -744,4 +747,57 @@ test("a revision proposed in chat gives its total, and warns that signatures alr
   assert.match(content[0].text, /Sam Okafor already signed\. Once this is sent, everyone signs again\./);
   assert.match(structuredContent.preview.status, /everyone signs again/);
   assert.deepEqual([structuredContent.totalCents, structuredContent.currency], [420000, "CAD"]);
+});
+
+/** An agreement with a term, signed on Dec 10, 2026 and starting Jan 1, 2027. */
+async function withTerm(t: TestContext, term: object) {
+  const k = await setup(t, undefined, [{ kind: "term", id: "term", starts: { date: "2027-01-01" }, ...term }], [samSigner], { from: studio, timeZone: "America/Edmonton" });
+  const { n } = await k.service.freeze(k.documentId, 1);
+  const { challengeId } = await k.service.requestCode(k.documentId, n);
+  const code = /\b\d{6}\b/.exec(k.mailer.sent.at(-1)!.text)![0];
+  await k.service.sign(k.documentId, { challengeId, code, typedName: samSigner.name, mark: [[[10, 10], [200, 120]]], agree: true });
+  const from = heard(k).length;
+  /** Runs every day of a stretch, and says which day each email went. */
+  const through = async (first: string, last: string) => {
+    const went: [string, string][] = [];
+    for (let at = Date.parse(first + "T15:20:00Z"); at <= Date.parse(last + "T15:20:00Z"); at += 86_400_000) {
+      k.to(new Date(at).toISOString());
+      const before = heard(k).length;
+      await Promise.all([k.run(), k.run()]);
+      went.push(...heard(k).slice(before).map((subject): [string, string] => [new Date(at).toISOString().slice(0, 10), subject]));
+    }
+    return went;
+  };
+  return { ...k, through, from };
+}
+
+test("the sender hears two weeks before the last day to give notice, and not every month after", async (t) => {
+  const k = await withTerm(t, { months: 6, renews: true, renewMonths: 1, noticeDays: 30 });
+  assert.deepEqual(await k.through("2026-12-11", "2027-09-30"), [["2027-05-17", "Last day to give notice is May 31, 2027: Deck repair"]]);
+  const mail = k.mailer.sent.findLast((one) => one.to === studio.email)!;
+  assert.match(mail.text, /with Sam Okafor carries on month to month after Jun 30, 2027, unless one of you gives notice by May 31, 2027\./);
+  assert.match(mail.text, new RegExp(`/business/d/${k.documentId}#due`));
+  assert.equal(await k.docs.termDates.get(k.documentId), undefined);
+});
+
+test("a yearly renewal is said each year, and an end once", async (t) => {
+  const yearly = await withTerm(t, { months: 12, renews: true });
+  assert.deepEqual(await yearly.through("2027-12-01", "2028-12-31"), [["2027-12-17", "Deck repair renews after Dec 31, 2027"], ["2028-12-17", "Deck repair renews after Dec 31, 2028"]]);
+  const ends = await withTerm(t, { months: 3, renews: false });
+  assert.deepEqual(await ends.through("2027-03-01", "2027-04-30"), [["2027-03-17", "Deck repair ends after Mar 31, 2027"]]);
+  assert.match(ends.mailer.sent.findLast((one) => one.to === studio.email)!.text, /ask them to renew it from the agreement/);
+});
+
+test("notice given moves the email to the day it ends, and mail trouble never sends it twice", async (t) => {
+  const k = await withTerm(t, { months: 6, renews: true, noticeDays: 30 });
+  k.to("2027-02-01T15:20:00Z");
+  const state = await k.service.state(k.documentId);
+  const term = (await k.service.signedTerms(state))!.due!.term!;
+  const { token } = termReviews(k.documentId, state.signed!.n, term, "signer").find((one) => one.action === "notice")!;
+  await k.service.confirmTerm(k.documentId, "signer", token, state.head.hash);
+  assert.deepEqual(await k.through("2027-02-02", "2027-07-31"), [["2027-06-16", "Deck repair ends after Jun 30, 2027"]]);
+  assert.doesNotMatch(k.mailer.sent.findLast((one) => one.to === studio.email)!.text, /To carry on/);
+
+  const short = await withTerm(t, { months: 1, renews: false });
+  assert.deepEqual(await short.through("2026-12-11", "2027-02-10"), [], "a one-month job needs no countdown");
 });

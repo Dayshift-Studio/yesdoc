@@ -5,7 +5,7 @@ import { appendLog, maskEmail, YesdocError, type Doc, type Mailer, type Store } 
 import { letterHtml, plainLook } from "./email.ts";
 
 type Signer = Doc["signers"][number];
-export type RequestFields = { signer: string; rev: number; text: string; about: string; wanted: string; withdraw: number };
+export type RequestFields = { signer: string; rev: number; text: string; about: string; wanted: string; withdraw: number; declines: boolean };
 export type CodePrompt = { challenge: string; to: string; demoCode?: string; error?: string };
 export type ProofFields = RequestFields | { term: string; summary: string; head: string } | { slot: string; answer: "confirmed" | "reschedule"; time: string };
 const hour = 3600_000;
@@ -47,10 +47,10 @@ export function requestProof(options: {
       try {
         const action = "term" in fields ? `confirm “${fields.summary}”` : "slot" in fields
           ? (fields.answer === "confirmed" ? "confirm the time " : "request another time instead of ") + fields.time
-          : fields.withdraw ? "withdraw a change request" : "request a change";
+          : fields.withdraw ? (fields.declines ? "change your mind" : "withdraw a change request") : fields.declines ? "decline" : "request a change";
         const lead = `Enter this code to ${action} on “${doc.title}”.`;
         await links.mailer.send({
-          from: links.from, to: signer.email, subject: "term" in fields ? "Your YesDoc term verification code" : "slot" in fields ? "Your YesDoc time verification code" : "Your YesDoc change request code",
+          from: links.from, to: signer.email, subject: "term" in fields ? "Your YesDoc term verification code" : "slot" in fields ? "Your YesDoc time verification code" : fields.declines ? "Your YesDoc code to answer" : "Your YesDoc change request code",
           text: [
             lead,
             "", `    ${code}`, "", "It expires in 10 minutes. It cannot sign an agreement.",

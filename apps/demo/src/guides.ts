@@ -93,6 +93,10 @@ function shared({ setup, publicUrl, connectorUrl = publicUrl, openSend, connecto
       a: "The signer can choose Request a change on the agreement, list all edits in one request and confirm their email if asked. Signing pauses for that person until you respond or they withdraw the request.",
     },
     {
+      q: "What if they don’t want to go ahead?",
+      a: "They can choose Decline on the agreement and say why. You’re told, reminders stop and nobody else is asked to sign. Revise it to offer something else, or withdraw it. They can change their mind while it is open.",
+    },
+    {
       q: "Who sees questions sent through an assistant?",
       a: "If a client asks their assistant to contact you, anyone with the agreement link can read the question and reply. Signing stays open. The assistant’s private notes use a separate link that the client should keep to themselves.",
     },

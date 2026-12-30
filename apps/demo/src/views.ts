@@ -5,7 +5,7 @@ import { schedulePanel } from "./schedule-view.ts";
 // the handlers in app.ts hand it.
 
 import { unitWord } from "@yesdoc/schema";
-import { rateSays, dayIn, termReviews, termSaid, zoneSays, billingLimits, stepRefundLimits, pendingSignerAsk, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, sameSignerName, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
+import { rateSays, dayIn, termReviews, termSaid, zoneSays, billingLimits, stepRefundLimits, pendingSignerAsk, declinedAsk, toChase, byWords, maskEmail, methodSays, money, paidSays, settledStatus, placeKey, readyToSign, sameSignerName, stillToSign, type RecordActor, nextSays, standingSays, stepSays, whenSays, ladderSays, refundSays, termSays, type Answers, type SettledRung, type SettledStep, type SettledTerm, type Change, type Doc, type DocNode, type DocState, type FrozenDoc, type LogCheck, type LogLine, type Mark, type Obligation, type Obligations, type Problem, type ShownDoc } from "@yesdoc/core";
 
 import { SAMPLE_PDF_SHA256, SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { sealFingerprints, type SealCertificates } from "./legal.ts";
@@ -177,7 +177,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
     </form>` : ""}
     ${due.term && state.signed ? html`<div class="term-current">
       <h3>Current term</h3>
-      <p><strong>${due.term.status} ${due.term.ends}</strong>${due.term.noticeBy ? ` · Notice by ${due.term.noticeBy}${due.term.noticeEnds !== due.term.ends ? ` to end it ${due.term.noticeEnds}` : ""}` : ""}${due.term.timeZone ? ` (${zoneSays(due.term.timeZone)})` : ""}</p>
+      <p><strong>${due.term.status} ${longDate(due.term.ends)}</strong>${due.term.noticeBy ? ` · Notice by ${longDate(due.term.noticeBy)}${due.term.noticeEnds !== due.term.ends ? ` to end it ${longDate(due.term.noticeEnds!)}` : ""}` : ""}${due.term.timeZone ? ` (${zoneSays(due.term.timeZone)})` : ""}</p>
       ${due.agreedCents !== undefined && options.signedTotal !== undefined && due.agreedCents !== options.signedTotal ? html`<p>${money(due.agreedCents, currency)} agreed to date. ${money(options.signedTotal, currency)} was signed.</p>` : ""}
       ${termControls(id, state.signed.n, due.term, options.business ? "sender" : "signer")}
     </div>` : ""}
@@ -943,11 +943,11 @@ function ago(iso: string, now = new Date()): Html {
 }
 
 /** Where an agreement stands, as a dot and a word. */
-const pill = (status: DocState["status"], change = false, expired = false, asked = false) =>
+const pill = (status: DocState["status"], change = false, expired = false, asked = false, declined = false) =>
   expired && status !== "signed" && status !== "withdrawn"
     ? html`<span class="pill expired">Expired</span>`
     : asked && status !== "withdrawn"
-      ? html`<span class="pill focus">Review request</span>`
+      ? html`<span class="pill focus">${declined ? "Declined" : "Review request"}</span>`
     : change
       ? html`<span class="pill change">Change order out</span>`
       : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed", withdrawn: "Withdrawn" }[status]}</span>`;
@@ -1035,7 +1035,7 @@ export function businessList(rows: ListRow[], broken: number, waiting: WaitingRo
                     (row) => html`<li><a class="row" href="/business/d/${row.docId}${row.focus?.anchor ?? ""}">
                       <span class="row-main"><strong>${row.title}</strong><span class="row-sub">${row.to}${row.rev > 1 ? ` · revision ${row.rev}` : ""}${
                         row.signerCount && row.status !== "signed" ? ` · ${row.signedCount ?? 0}/${row.signerCount} signed` : ""
-                      }${row.upNext ? ` · Up next: ${row.upNext}` : ""}${row.balance ? ` · ${row.balance}` : ""}${row.news ? html` · <b class="row-news">${row.news}</b>` : ""}${row.focus && row.change ? " · Change pending" : row.focus && row.status === "signed" ? " · Signed" : ""}</span></span>
+                      }${row.upNext ? ` · Up next: ${row.upNext}` : ""}${row.balance ? ` · ${row.balance}` : ""}${row.news ? html` · <b class="row-news">${datesOut(row.news)}</b>` : ""}${row.focus && row.change ? " · Change pending" : row.focus && row.status === "signed" ? " · Signed" : ""}</span></span>
                       <span class="row-end">${row.focus ? html`<span class="pill focus">${row.focus.label}</span>` : pill(row.status, row.change, row.expired)}${ago(row.at)}</span>
                     </a></li>`,
                   )}
@@ -1345,6 +1345,7 @@ function describe(line: LogLine, currency: string, invoices: DocState["invoices"
     case "payment.received":
       return `Payment of ${money(d.amountCents as number, currency)} recorded on invoice ${invoiceNumber()}${d.note ? `: ${d.note}` : ""}`;
     case "asked":
+      if (d.declines) return `The signer declined: ${d.text}`;
       return `The signer asked for a change (ask ${d.r})${d.draft ? ", written out" : ""}: ${d.text}`;
     case "ask.replied":
       return `Replied to ask ${d.r}: ${d.note}`;
@@ -1462,7 +1463,7 @@ export function businessDoc(options: {
   const doneIds = new Set(state.status === "signed" ? draft.signers.map((one) => one.id) : (state.version?.signatures ?? []).map((one) => one.signer));
   const pendingDecision = state.asks.some((a) => a.signerId && !a.answered);
   const nextSigners = state.status === "signed" || withdrawn ? []
-    : readyToSign(draft.signers, state.version).filter(one => !pendingSignerAsk(state, one.id));
+    : toChase(draft.signers, state);
   const reminderTargets = options.failed?.length ? options.failed : nextSigners;
   const copyFor = (name: string, link: string, kind: "link" | "sms") => {
     const first = name.trim().split(/\s+/)[0] || name;
@@ -1485,7 +1486,7 @@ export function businessDoc(options: {
   return html`<header class="doc-bar">
       <p class="crumb"><a class="back" href="/business">${backArrow} Agreements</a><span class="crumb-title">${draft.title}</span></p>
       <div class="actions">
-        ${pill(state.status, Boolean(state.change), options.expired, pendingDecision)}
+        ${pill(state.status, Boolean(state.change), options.expired, pendingDecision, Boolean(declinedAsk(state)))}
         ${state.signed ? html`<a class="button quiet small" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a><a class="button quiet small" href="/business/d/${id}/records.zip" download>Download job records</a>` : ""}
         ${(state.status === "frozen" || withdrawn) && state.version?.signatures.length ? html`<a class="button quiet small" href="/d/${id}/v/${state.version.n}.pdf?download=1">In-progress PDF</a>` : ""}
         ${draft.form && !options.personalPdf && !withdrawn ? html`<a class="button quiet small" href="/business/upload?from=${id}">Use for a new client</a>` : ""}
@@ -1570,7 +1571,7 @@ export function businessDoc(options: {
                   const isDone = doneIds.has(one.id);
                   const isUp = !options.expired && !currencyMismatch && nextSigners.includes(one);
                   const statusLabel = isDone ? "Signed" : options.expired ? "Expired" : currencyMismatch ? "On hold"
-                    : pendingSignerAsk(state, one.id) ? "Needs a reply" : isUp ? "Up next" : `Waiting for step ${Math.min(...stillToSign(draft.signers, state.version).map(route.step))}`;
+                    : pendingSignerAsk(state, one.id) ? (pendingSignerAsk(state, one.id)!.declines ? "Declined" : "Needs a reply") : declinedAsk(state) ? "On hold" : isUp ? "Up next" : `Waiting for step ${Math.min(...stillToSign(draft.signers, state.version).map(route.step))}`;
                   const personalLink = `${options.link}?as=${encodeURIComponent(one.id)}`;
                   return html`<li>
                     <div class="route-row"><span>${hasOrder ? html`<span class="step-tag">Step ${route.step(one)}</span>` : ""}${one.name}</span><span class="route-status${isDone ? " done" : isUp ? " up" : ""}">${statusLabel}</span></div>
@@ -1873,7 +1874,7 @@ function localWhen(iso: string): Html {
 }
 
 /** Words worked out elsewhere, with each day in them written the same way. */
-const datesOut = (words: string) => words.replace(/\b\d{4}-\d\d-\d\d\b/g, longDate);
+export const datesOut = (words: string) => words.replace(/\b\d{4}-\d\d-\d\d\b/g, longDate);
 
 /** "2026-12-05" as people write it: Dec 5, 2026. Anything else stays as written. */
 export function longDate(date: string): string {
@@ -2186,6 +2187,8 @@ export function livePage(options: {
   /** The request sits next to the signature action, including when it is paused. */
   asks?: Html;
   paused?: boolean;
+  /** Opened by a signer whose turn comes later: who signs before them. */
+  after?: { signers: Doc["signers"]; mails: boolean };
   /** A draft an assistant is building: answers try things out here, nothing is signed, and what the last edit changed is marked. */
   draft?: { action: string; lit: Change[]; rev: number; status: Html };
   /** True when the agreement's expiresAt deadline has passed. */
@@ -2197,6 +2200,9 @@ export function livePage(options: {
 }): Html {
   const { doc, state, view, draft } = options;
   const { shown, answers } = view;
+  const { after } = options;
+  const turn = after && !options.expired && !options.paused ? html`<p class="next-turn" role="status"><strong>${inList(after.signers.map((one) => one.name))} ${after.signers.length === 1 ? "signs" : "sign"} first.</strong> ${after.mails ? "We’ll email you when it’s your turn." : "Then it’s your turn."}
+    <span>${after.signers.map((one) => html`<a href="/d/${doc.id}?as=${encodeURIComponent(one.id)}">I’m ${one.name}</a> `)}</span></p>` : "";
   const currency = doc.currency;
   const { order } = options;
   // A change order is always set against the signed version, whatever the reader last saw.
@@ -2396,7 +2402,7 @@ export function livePage(options: {
     id: state.docId, k: order.k, since: order.since, from: doc.from.name,
     notes: order.notes.map(n => n.note), changes: order.changes, currency,
     was: order.wasTotalCents, proposed: hasLines(doc) ? shown.totalCents : undefined,
-    expired: options.expired, paused: options.paused, live: true,
+    expired: options.expired, paused: options.paused || Boolean(after), live: true,
   }));
   const canPick = allItems.some((item) => (item.kind ?? "fixed") !== "fixed" || item.qtyRange);
   const asks = doc.parts.filter((part) => part.kind === "choice" || part.kind === "field" || part.kind === "acknowledge").length;
@@ -2444,7 +2450,8 @@ export function livePage(options: {
           : html`<div class="next">
         <div class="kept" data-kept hidden><p>This agreement was updated, so your earlier choices were reset: <span data-kept-list></span>.</p><button type="button" class="quiet">Use my earlier choices</button></div>
         ${hasLines(doc) ? html`<p class="next-total" id="next-total" data-live-output><span>Total</span> <strong>${money(shown.totalCents, currency)}</strong></p>` : ""}
-        ${options.paused ? "" : html`<div class="next-say">
+        ${turn}
+        ${options.paused || turn ? "" : html`<div class="next-say">
           <p id="todo" aria-live="polite" data-live-output>${
             options.expired
               ? html`<strong>This offer has expired.</strong> `
@@ -2456,12 +2463,13 @@ export function livePage(options: {
           }</p>
           <p>${options.expired ? `Ask ${doc.from.name} to send an updated copy if you still want to sign.` : `${canPick && asks === 0 ? "Happy with your choices? " : ""}You sign right here, on this page, and you can change an answer until you do.`}</p>
         </div>`}
-        ${options.paused ? "" : options.expired ? html`<button type="button" disabled>Offer expired</button>` : html`<button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>`}
+        ${options.paused || turn ? "" : options.expired ? html`<button type="button" disabled>Offer expired</button>` : html`<button formmethod="post" formaction="/d/${state.docId}/freeze">Continue to sign</button>`}
       </div>`
       }
     </form>
     ${asking && clauses ? askPanel(asking, state.rev) : ""}
     ${draft?.status ?? ""}
+    ${order ? turn : ""}
     ${options.asks ?? ""}
     ${
       options.assistant?.panel || options.plainRead
@@ -2683,7 +2691,7 @@ export function signPage(options: {
         done.length
           ? html`<ul class="signed-so-far">${done.map((one) => html`<li><strong>${nameOf(one.signer)}</strong> signed ${when(one.at)}</li>`)}</ul>
               ${options.expired ? "" : html`<p>Still to sign: ${inList(pending.map((one) => one.name))}</p>`}`
-          : several && !options.expired
+          : several && !options.expired && !(later.length && ready.length)
             ? html`<p>${frozen.signers.length} people sign this: ${frozen.signers.map((one) => one.name).join(", ")}. Each reviews and signs the same document.</p>`
             : ""
       }

@@ -13,6 +13,7 @@ const doc = "private_agreement_link";
 test("outbound notifications follow recorded events, never signature attempts or agreement previews", () => {
   assert.equal(eventFor("asked", '{"text":"free?"}'), "question.received");
   assert.equal(eventFor("asked", '{"signerId":"s"}'), "change.requested");
+  assert.equal(eventFor("asked", '{"signerId":"s","declines":true}'), "agreement.declined");
   assert.equal(eventFor("signature", "{}"), undefined);
   assert.equal(eventFor("ask.declined", "{}"), undefined);
   assert.equal(eventFor("signed", "{}"), "agreement.signed");

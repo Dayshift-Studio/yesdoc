@@ -37,19 +37,24 @@ export function requestPanel(o: {
   const others = signers.filter((s) => s.id !== current?.id);
   const otherLinks = others.length ? html`<p class="hint">Other signers · ${others.map((s) =>
     html`<a href="${path}?as=${encodeURIComponent(s.id)}#asks">${s.name}</a> `)}</p>` : "";
+  const whoAsks = current ? html`<input type="hidden" name="signer" value="${current.id}">` :
+    html`<label class="field"><span>Your name</span><select name="signer" required>
+      <option value="">Choose a signer</option>
+      ${available.map((s) => html`<option value="${s.id}">${s.name} · ${maskEmail(s.email)}</option>`)}
+    </select></label>`;
   const body = html`<section class="request-panel" id="asks" aria-label="Change request">
     ${o.error ? html`<p role="alert" class="notice error">${o.error}</p>` : ""}
     ${pending ? html`<div class="request-wait">
-      <strong role="status">Waiting for an update</strong>
+      <strong role="status">${!pending.declines ? "Waiting for an update" : mine ? "You declined this" : `${current!.name} declined this`}</strong>
       ${mine && o.untold?.includes(pending.r) ? html`<p class="notice error" role="alert">${notTold(doc.from.name)}</p>` : ""}
-      <p>${mine ? (o.untold?.includes(pending.r) ? "" : `${doc.from.name} can review your request now.`) : `${current!.name} has a request with ${doc.from.name}.`}
-        ${signed ? "Your signed agreement still stands." : "The terms are unchanged."}</p>
+      ${pending.declines ? (mine && !o.untold?.includes(pending.r) ? html`<p>${doc.from.name} has been told.${state.signed ? " Your signed agreement still stands." : ""}</p>` : "") : html`<p>${mine ? (o.untold?.includes(pending.r) ? "" : `${doc.from.name} can review your request now.`) : `${current!.name} has a request with ${doc.from.name}.`}
+        ${signed ? "Your signed agreement still stands." : "The terms are unchanged."}</p>`}
       ${mine ? html`<blockquote>${paragraphs(pending.text)}</blockquote>` : ""}
       <form method="post" action="${path}/request">
         <input type="hidden" name="rev" value="${state.rev}">
         <input type="hidden" name="signer" value="${current!.id}">
         <input type="hidden" name="withdraw" value="${pending.r}">
-        <button class="quiet">${mine ? "Withdraw request" : "Verify to withdraw request"}</button>
+        <button class="quiet">${mine ? (pending.declines ? "Change my mind" : "Withdraw request") : pending.declines ? "Verify to change your mind" : "Verify to withdraw request"}</button>
       </form>
       ${otherLinks}
     </div>` : html`
@@ -59,18 +64,14 @@ export function requestPanel(o: {
         ? "A newer version replaced your request. Check the terms before signing."
         : last.how === "proposed" ? "The sender proposed a change order. Review it before you sign."
         : "The sender updated the agreement. Review the revised terms before signing."}</p>` : ""}
-      ${last?.how === "withdrawn" ? html`<p class="hint" role="status">Request withdrawn. The terms are unchanged.</p>` : ""}
+      ${last?.how === "withdrawn" ? html`<p class="hint" role="status">${previous?.declines ? "You’re back in. You can sign when you’re ready." : "Request withdrawn. The terms are unchanged."}</p>` : ""}
       ${!current && signers.length !== available.length ? html`<div class="request-wait"><strong>Waiting for an update</strong>
         <p>Choose your name to review a pending request or continue.</p>${otherLinks}</div>` : ""}
       ${available.length && (!o.expired || signed) ? html`<details class="ask-new" ${o.prefill || o.error ? html`open` : ""}>
         <summary>Request a change</summary>
         <form method="post" action="${path}/request">
           <input type="hidden" name="rev" value="${state.rev}">
-          ${current ? html`<input type="hidden" name="signer" value="${current.id}">` :
-            html`<label class="field"><span>Your name</span><select name="signer" required>
-              <option value="">Choose a signer</option>
-              ${available.map((s) => html`<option value="${s.id}">${s.name} · ${maskEmail(s.email)}</option>`)}
-            </select></label>`}
+          ${whoAsks}
           <label class="field"><span>What needs to change?</span>
             <select name="about"><option value="">The whole agreement</option>
               ${anchors.map((a) => html`<option value="${a.id}" ${a.id === o.prefill?.about ? html`selected` : ""}>${a.kind === "line" ? "· " : ""}${a.label}</option>`)}
@@ -81,6 +82,20 @@ export function requestPanel(o: {
             ${mine ? "" : "Confirm your email before sending."}</p>
           <button>${mine ? "Send request" : "Send verification code"}</button>
           ${current && signers.length > 1 ? html`<p class="hint">Requesting as ${current.name}</p>${otherLinks}` : ""}
+        </form>
+      </details>` : ""}
+      ${available.length && !o.expired && !signed ? html`<details class="ask-new">
+        <summary>Decline</summary>
+        <form method="post" action="${path}/request">
+          <input type="hidden" name="rev" value="${state.rev}">
+          <input type="hidden" name="declines" value="1">
+          ${whoAsks}
+          <label class="field"><span>Reason (optional)</span>
+            <textarea name="text" rows="2" maxlength="2000"></textarea></label>
+          <p class="hint">${doc.from.name} will be told you’re not going ahead${state.signed ? " with this change. Your signed agreement stands" : ""}. You can change your mind later.
+            ${mine ? "" : "Confirm your email first."}</p>
+          <button class="quiet">${mine ? "Decline" : "Send verification code"}</button>
+          ${current && signers.length > 1 ? html`<p class="hint">Declining as ${current.name}</p>${otherLinks}` : ""}
         </form>
       </details>` : ""}
     `}
@@ -110,12 +125,12 @@ export function confirmRequest(o: {
   const { doc, fields } = o;
   const label = anchorsOf(doc).find((a) => a.id === fields.about)?.label;
   return html`<article class="card narrow request-confirm">
-    <h1>${fields.withdraw ? "Withdraw your request" : "Review your request"}</h1>
+    <h1>${fields.declines ? (fields.withdraw ? "Change your mind" : "Decline this agreement") : fields.withdraw ? "Withdraw your request" : "Review your request"}</h1>
     <p>${doc.title}${label ? ` · ${label}` : ""}</p>
-    ${fields.withdraw ? html`<p>The terms will stay the same.</p>` : html`<blockquote>${paragraphs(fields.text)}</blockquote>`}
+    ${fields.withdraw ? html`<p>${fields.declines ? "You can sign again after this." : "The terms will stay the same."}</p>` : !fields.text ? "" : html`<blockquote>${paragraphs(fields.text)}</blockquote>`}
     <form method="post" action="/d/${doc.id}/request">
-      ${Object.entries(fields).map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
-      ${codeControls(o.proof, fields.withdraw ? "Withdraw request" : "Send request", `/d/${doc.id}?as=${encodeURIComponent(fields.signer)}#asks`)}
+      ${Object.entries({ ...fields, declines: fields.declines ? "1" : "" }).map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
+      ${codeControls(o.proof, fields.declines ? (fields.withdraw ? "Change my mind" : "Decline") : fields.withdraw ? "Withdraw request" : "Send request", `/d/${doc.id}?as=${encodeURIComponent(fields.signer)}#asks`)}
     </form>
   </article>`;
 }
