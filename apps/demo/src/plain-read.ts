@@ -25,6 +25,8 @@ export const READ_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
 export const READ_MODEL = "openai/gpt-6-luna";
 /** Changes when the prompt or the checks change, so an agreement is read again under the new rules. */
 export const READ_VERSION = "plain-read/3";
+/** How long one call to the model may take. A read makes two, one after the other. */
+export const READ_TIMEOUT_MS = 60_000;
 export const MAX_PER_SIDE = 5;
 export const MAX_NOTE = 220;
 
@@ -225,7 +227,7 @@ export function createPlainReader(options: ReaderOptions) {
         response_format: { type: "json_object" },
         max_tokens: 8000,
       }),
-      signal: AbortSignal.timeout(options.timeoutMs ?? 60_000),
+      signal: AbortSignal.timeout(options.timeoutMs ?? READ_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`The model answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`);
     const body = (await response.json()) as { choices?: { message?: { content?: string | null } }[] };

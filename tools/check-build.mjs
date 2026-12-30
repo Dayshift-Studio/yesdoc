@@ -9,6 +9,8 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { READ_TIMEOUT_MS } from "../apps/demo/src/plain-read.ts";
+
 const cloud = new URL("../apps/cloud/", import.meta.url);
 const output = new URL(".vercel/output/", cloud);
 const temporaryKey = execFileSync(process.execPath, ["--no-warnings", fileURLToPath(new URL("make-seal-key.ts", cloud))], {
@@ -26,6 +28,11 @@ process.env = {
   YESDOC_STORE_KEY: randomBytes(24).toString("hex"),
   YESDOC_SEAL_PEM: temporaryKey,
 };
+
+// A summary is two model calls in a row. If the platform stops the function first,
+// nothing is kept and the same agreement times out on every visit.
+const { maxDuration } = JSON.parse(readFileSync(new URL("functions/index.func/.vc-config.json", output), "utf8"));
+assert.ok(maxDuration * 1000 > READ_TIMEOUT_MS * 2, `The function stops after ${maxDuration}s, before a slow summary can finish or fail cleanly.`);
 
 const handler = createRequire(import.meta.url)(fileURLToPath(new URL("functions/index.func/index.js", output))).default;
 const assets = new Map([
