@@ -25,7 +25,7 @@ import { OWNER, type Account, type Accounts } from "@yesdoc/demo/src/accounts.ts
 import type { Delivery } from "@yesdoc/demo/src/delivery.ts";
 import type { PayReminders } from "@yesdoc/demo/src/pay-reminders.ts";
 import type { Reminders } from "@yesdoc/demo/src/reminders.ts";
-import { documentPages, type DocPage, type DocIndex } from "@yesdoc/demo/src/docs.ts";
+import { documentPages, type DocPage, type DocIndex, type DueRows } from "@yesdoc/demo/src/docs.ts";
 import type { OAuthClient, OAuthCode, OAuthGrant, OAuthStore, OAuthToken } from "@yesdoc/demo/src/oauth.ts";
 import type { Proposal, Proposals } from "@yesdoc/demo/src/proposals.ts";
 import type { Draft, Drafts } from "@yesdoc/demo/src/drafts.ts";
@@ -283,6 +283,16 @@ export class ConvexStore implements Store {
 
   docIndex(): DocIndex {
     const kept = (row?: { dueAt: string }) => row && { dueAt: row.dueAt, row: JSON.stringify(row) };
+    const dueRows = <Row extends { dueAt: string }>(kind: string): DueRows<Row> => ({
+      get: async docId => {
+        const row = await this.ask<string | null>("getDueRow", { kind, docId });
+        return row ? JSON.parse(row) : undefined;
+      },
+      set: async (docId, row) => void await this.tell("setDueRow", lean({ kind, docId, next: kept(row) })),
+      claim: async (at, until, limit) => (await this.tell<{ docId: string; row: string }[]>("claimDueRows", { kind, at, until, limit }))
+        .map(({ docId, row }) => ({ docId, row: JSON.parse(row) })),
+      settle: (docId, claimed, next) => this.tell<boolean>("settleDueRow", lean({ kind, docId, claimed: JSON.stringify(claimed), next: kept(next) })),
+    });
     return {
       payReminders: {
         get: async docId => {
@@ -294,16 +304,8 @@ export class ConvexStore implements Store {
           .map(({ docId, row }) => ({ docId, row: JSON.parse(row) })),
         settle: (docId, claimed, next) => this.tell<boolean>("settlePayReminders", lean({ docId, claimed: JSON.stringify(claimed), next: kept(next) })),
       },
-      unsigned: {
-        get: async docId => {
-          const row = await this.ask<string | null>("getDueRow", { kind: "unsigned", docId });
-          return row ? JSON.parse(row) : undefined;
-        },
-        set: async (docId, row) => void await this.tell("setDueRow", lean({ kind: "unsigned", docId, next: kept(row) })),
-        claim: async (at, until, limit) => (await this.tell<{ docId: string; row: string }[]>("claimDueRows", { kind: "unsigned", at, until, limit }))
-          .map(({ docId, row }) => ({ docId, row: JSON.parse(row) })),
-        settle: (docId, claimed, next) => this.tell<boolean>("settleDueRow", lean({ kind: "unsigned", docId, claimed: JSON.stringify(claimed), next: kept(next) })),
-      },
+      unsigned: dueRows("unsigned"),
+      termDates: dueRows("term-dates"),
       resolveHook: (owner, eventId) => this.ask<{ docId: string; ask?: number } | null>("resolveHook", { owner, eventId }),
       founderActivity: (owner, since, until) => this.ask<import("@yesdoc/demo/src/delivery.ts").FounderActivity>("founderActivity", { owner, since, until }),
       delivery: async docId => (await this.ask<Delivery | null>("getDelivery", { docId })) ?? undefined,

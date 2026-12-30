@@ -5066,7 +5066,7 @@ test("a client's notice reaches the sender's own AI in the inbox, the list and t
   const what = "Sam Rivera gave notice. The agreement ends 2027-05-31.";
   const news = { at: "2026-12-01T18:00:00.000Z", what, waiting: false };
 
-  assert.match(await (await as("office", "/business")).text(), /<b class="row-news">Sam Rivera gave notice\. The agreement ends 2027-05-31<\/b>/);
+  assert.match(await (await as("office", "/business")).text(), /<b class="row-news">Sam Rivera gave notice\. The agreement ends May 31, 2027<\/b>/);
   // It ends now instead of renewing, and only for the business whose agreement it is.
   assert.deepEqual(await coming(), [[id, "ends", "2027-05-31"]]);
   assert.deepEqual(await coming(stranger), []);
@@ -5074,7 +5074,7 @@ test("a client's notice reaches the sender's own AI in the inbox, the list and t
   const told = mailer.sent.at(-1)!;
   assert.equal(told.to, "office@example.test");
   assert.equal(told.subject, "Sam Rivera gave notice · Social media retainer");
-  assert.ok(told.text.includes(what));
+  assert.ok(told.text.includes("Sam Rivera gave notice. The agreement ends May 31, 2027."));
 
   const inbox = await sender("inbox");
   assert.deepEqual(inbox.structuredContent.sentByYourPerson, [{ documentId: id, title: "Social media retainer", term: "Ends 2027-05-31", page: `${base}/business/d/${id}`, news: [news, signed] }]);
@@ -5895,7 +5895,7 @@ test("signed term notice requires the signer's code, updates the reader card and
   assert.equal(fresh.agreement.term.status, "Ends");
   assert.doesNotMatch(JSON.stringify(fresh.agreement.term), /sam@example|business\/d/);
   assert.match(JSON.stringify(fresh.view), /"text":"Ends"/);
-  assert.match(await (await get(path, "business")).text(), /Ends 2027-05-31/);
+  assert.match(await (await get(path, "business")).text(), /Ends May 31, 2027/);
   await assert.rejects(service.markStep(id, "duration.ends"), /Review the term/);
 });
 
@@ -5910,7 +5910,7 @@ test("signed term renewal and early end require the other side, an old action ne
   assert.equal((await service.obligations(id))?.term?.pending, undefined);
   assert.equal((await propose.submit()).status, 303);
   assert.equal(mailer.sent.at(-1)?.to, "sam@example.test");
-  assert.match(mailer.sent.at(-1)!.text, /2027-11-30/);
+  assert.match(mailer.sent.at(-1)!.text, /Nov 30, 2027/);
   const pending = (await service.obligations(id))!.term!;
   assert.equal(pending.ends, "2027-05-31");
   assert.deepEqual(pending.offers.sender.map(o => o.action), ["withdraw"]);
@@ -5949,7 +5949,7 @@ test("the last day to give notice runs to midnight where the business is", async
   const { service, id, review, read, clock, lastCode, get, path } = await termFixture(t, true, { timeZone: "America/Edmonton", at: "2026-12-02T04:00:00Z" });
   const term = async () => (await service.obligations(id))!.term!;
   assert.deepEqual([(await term()).ends, (await term()).noticeBy], ["2027-05-31", "2027-05-01"]);
-  assert.match(await (await get(path, "business")).text(), /Notice by 2027-05-01 \(Edmonton time\)/);
+  assert.match(await (await get(path, "business")).text(), /Notice by May 1, 2027 \(Edmonton time\)/);
   assert.equal((await read()).agreement.term.timeZone, "America/Edmonton");
 
   // 11am on the last day. The link still opens that evening, past midnight in UTC.

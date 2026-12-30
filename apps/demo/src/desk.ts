@@ -327,7 +327,7 @@ export function createDesk(options: DeskOptions) {
         const news = [
           ...partly,
           ...(term && frozen ? termNews(term, "signer", frozen.signers[0]!.name) : []),
-          ...state.asks.filter((ask) => !ask.answered).map((ask) => ({ at: ask.at, what: `${who(ask.signerId)} ${ask.signerId || ask.draft ? "asked for a change" : "asked a question"}.`, waiting: true, ask: ask.r })),
+          ...state.asks.filter((ask) => !ask.answered).map((ask) => ({ at: ask.at, what: `${who(ask.signerId)} ${ask.declines ? "declined" : ask.signerId || ask.draft ? "asked for a change" : "asked a question"}.`, waiting: true, ask: ask.r })),
           ...signed,
         ].filter((one) => one.waiting || one.at >= since).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
         if (!news.length) return;

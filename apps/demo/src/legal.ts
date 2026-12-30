@@ -175,6 +175,10 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
         <p>While you wait, signing pauses for you. The sender can revise the agreement or decline. Choose <strong>Withdraw request</strong> to continue on the current terms. If you already signed, the signed terms stand until everyone required signs the change order.</p>
       </details>
       <details>
+        <summary>How do I say no?</summary>
+        <p>Choose <strong>Decline</strong> on the agreement. A reason is optional. The sender is told and reminders stop. Choose <strong>Change my mind</strong> if you want to sign after all.</p>
+      </details>
+      <details>
         <summary>Why didn’t I need another code?</summary>
         <p>This browser may remember a confirmed email for 30 days. On the signature screen, choose <strong>Send me a code instead</strong> or <strong>Forget this device</strong>. On a shared device, leave <strong>Remember me</strong> unchecked and clear site data when you finish.</p>
       </details>

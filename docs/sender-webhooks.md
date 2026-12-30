@@ -45,6 +45,7 @@ The body contains an opaque event ID, event type, timestamp and, for request eve
 | `agreement.revised` | The sender issues a revision |
 | `change.proposed` | The sender proposes a change to a signed agreement |
 | `notice.given` | A verified signer gives notice on a signed term |
+| `agreement.declined` | A verified signer says they aren’t going ahead. `request.withdrawn` follows if they change their mind |
 | `renewal.requested`, `early_end.requested` | A verified signer asks to renew or end early. The sender decides |
 | `renewal.approved`, `early_end.approved` | A verified signer agrees to the sender’s request. `declined` and `withdrawn` follow the same pattern |
 | `agreement.signed` | All required signatures complete, including a signed change order |
@@ -61,7 +62,7 @@ No operator is needed here. An assistant connected with a confirmed account can 
 | --- | --- |
 | `client.signed` | `agreement.signed` |
 | `client.term` | `notice.given`, `renewal.*`, `early_end.*` |
-| `client.request` | `question.received`, `change.requested`, `request.withdrawn` |
+| `client.request` | `question.received`, `change.requested`, `agreement.declined`, `request.withdrawn` |
 
 An optional `document_id` limits a subscription to one agreement. To try it, connect ChatGPT, ask it to alert you when a client gives notice in YesDoc, then give notice on a fictional agreement you sent.
 

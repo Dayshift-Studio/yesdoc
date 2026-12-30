@@ -15,8 +15,8 @@ const KINDS: { name: string; description: string; carries: RegExp }[] = [
   },
   {
     name: "client.request",
-    description: "A client asked a question or for a change on an agreement your person sent, or withdrew a request.",
-    carries: /^(question\.received|change\.requested|request\.withdrawn)$/,
+    description: "A client asked a question or for a change on an agreement your person sent, declined it, or withdrew a request.",
+    carries: /^(question\.received|change\.requested|agreement\.declined|request\.withdrawn)$/,
   },
 ];
 
@@ -36,9 +36,9 @@ export const EVENTS = KINDS.map(({ name, description }) => ({
   payloadSchema: {
     type: "object",
     properties: {
-      what: { type: "string", description: "What happened, such as agreement.signed, notice.given, renewal.requested, early_end.requested, question.received or change.requested." },
+      what: { type: "string", description: "What happened, such as agreement.signed, notice.given, renewal.requested, early_end.requested, question.received, change.requested or agreement.declined." },
       document_id: { type: "string", description: "Pass it to get_document as documentId, unchanged. It works for seven days, for this account only." },
-      ask: { type: "integer", description: "For a question or change, its number in readerAsks." },
+      ask: { type: "integer", description: "For a question, change or refusal, its number in readerAsks." },
     },
     required: ["what", "document_id"],
     additionalProperties: false,

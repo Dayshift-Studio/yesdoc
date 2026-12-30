@@ -23,7 +23,7 @@ import { CARD_SEND, FORM_ACTIONS, FORM_PASS, formPasses, type CardSend } from ".
 import { inTurns } from "./in-turns.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { amountWithCurrency, dayIn, layoutFillText, pageSizes, runsAlong, textBox, isExpired, pendingSignerAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, warningsFor, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termNews, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type DocState, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
+import { amountWithCurrency, dayIn, layoutFillText, pageSizes, runsAlong, textBox, isExpired, pendingSignerAsk, declinedAsk, readyToSign, stillToSign, FORM_BYTES, changes, checkDoc, warningsFor, money, previewDoc, sayBuilt, spokenMoney, stepSays, ladderSays, refundSays, termNews, termSays, whenSays, LogConflict, YesdocError, PAYMENT_METHODS, type PaymentMethod, type BrandLook, type Answers, type Doc, type DocInput, type DocState, type Problem, type ShownDoc, type SigningService } from "@yesdoc/core";
 
 import type { StepPayment, EnableSchedule, OfferSchedule, ScheduleRule } from "@yesdoc/core";
 import { OWNER } from "./accounts.ts";
@@ -1883,7 +1883,7 @@ export function createConnector(options: ConnectorOptions) {
           const { doc, state } = await service.doc(documentId);
           const signed = state.status === "signed";
           const stage = state.withdrawn ? "Withdrawn" : signed ? "Signed" : isExpired(doc, now()) ? "Expired" : state.change ? "Change pending"
-            : doc.signers.some(s => pendingSignerAsk(state, s.id)) ? "Change requested" : "Awaiting signature";
+            : declinedAsk(state) ? "Declined" : doc.signers.some(s => pendingSignerAsk(state, s.id)) ? "Change requested" : "Awaiting signature";
           // Someone later in the signing order cannot act yet. Never attribute
           // an earlier email or a failed delivery to that person's turn.
           const turn = stage === "Awaiting signature" ? readyToSign(doc.signers, state.version) : [];
@@ -2225,7 +2225,7 @@ export function createConnector(options: ConnectorOptions) {
           const ready = readyToSign(doc.signers, state.version);
           const outstanding = state.status === "signed" || state.withdrawn || expired ? [] : stillToSign(doc.signers, state.version).map(s => ({
             id: s.id, name: s.name, order: s.order ?? 1,
-            status: pendingSignerAsk(state, s.id) ? "paused for change" : ready.includes(s) ? "up next" : "waiting for earlier signers",
+            status: pendingSignerAsk(state, s.id) ? (pendingSignerAsk(state, s.id)!.declines ? "declined" : "paused for change") : declinedAsk(state) ? "on hold, another signer declined" : ready.includes(s) ? "up next" : "waiting for earlier signers",
             ...(delivery?.rev === state.rev && delivery.failed.includes(s.id) ? { deliveryFailed: true } : {}),
           }));
           if (args.awaitingSignature && !outstanding.length) continue;
@@ -2234,11 +2234,11 @@ export function createConnector(options: ConnectorOptions) {
             outstanding,
             title: doc.title,
             to: doc.to.name,
-            status: state.withdrawn ? "withdrawn" : expired && state.status !== "signed" ? "expired" : state.change ? "signed, change order waiting for the client" : state.status === "signed" ? "signed" : "waiting for the client",
+            status: state.withdrawn ? "withdrawn" : expired && state.status !== "signed" ? "expired" : state.change ? (declinedAsk(state) ? "signed, change order declined" : "signed, change order waiting for the client") : state.status === "signed" ? "signed" : declinedAsk(state) ? "declined by a signer" : "waiting for the client",
             revision: state.rev,
             lastStepAt: state.head.at,
             ...(outstanding.length && one.reminding ? { reminders: remindersSaid(one.reminding) } : {}),
-            ...(state.asks.some((ask) => !ask.answered) ? { asksWaiting: state.asks.filter((ask) => !ask.answered).length } : {}),
+            ...(state.asks.some((ask) => !ask.answered && !ask.declines) ? { asksWaiting: state.asks.filter((ask) => !ask.answered && !ask.declines).length } : {}),
             ...(news ? { termNews: news } : {}),
             ...(state.invoices.length ? { invoicedCents: state.invoicedCents, receivedCents: state.paidCents } : {}),
             ...(standing.focus ? { needsAttention: standing.focus.label } : {}),
@@ -2249,7 +2249,7 @@ export function createConnector(options: ConnectorOptions) {
             documentId: docId, title: doc.title, to: doc.to.name, at: state.head.at, page: pageOf(docId),
             standing: state.withdrawn ? "withdrawn" : state.change ? "change" : state.status === "signed" ? "signed" : expired ? "expired" : "out",
             outstanding, signedSoFar: state.version?.signatures.length ?? 0, signers: doc.signers.length,
-            asks: state.asks.filter((ask) => !ask.answered).length,
+            asks: state.asks.filter((ask) => !ask.answered).length, declined: Boolean(declinedAsk(state)),
             ...(news ? { term: news } : {}),
             ...(standing.focus ? { focus: standing.focus.label } : {}),
             ...(standing.balance ? { balance: standing.balance } : {}),
@@ -2270,6 +2270,7 @@ export function createConnector(options: ConnectorOptions) {
         const deciding = rows.filter((row) => row.termNews?.waiting).length;
         const notes = [
           ...(asking ? [`${asking} ${asking === 1 ? "agreement has" : "agreements have"} client asks waiting (asksWaiting). Read them with get_document, tell the person, and answer with answer_ask once they say what to say.`] : []),
+          ...(rows.some((row) => /declined/.test(row.status)) ? ["A signer declined an agreement. Their reason is in get_document. It can be revised or withdrawn."] : []),
           ...(deciding ? [`${deciding} ${deciding === 1 ? "agreement has" : "agreements have"} a client request to renew or end early waiting (termNews). Tell the person and give them the review link from get_document. Only they can approve or decline.`] : []),
         ];
         const body = { documents: rows, waitingForAPersonToSend: waiting, scanned: page.rows.length,
@@ -2332,6 +2333,7 @@ export function createConnector(options: ConnectorOptions) {
         const ask = latest.asks.find((one) => one.r === r);
         if (!ask) return refused(`There is no ask ${r} on this agreement. get_document lists them under readerAsks.`);
         if (ask.answered) return refused(`Ask ${r} was already answered.`);
+        if (ask.declines) return refused("They declined this agreement, so there is nothing to reply to. Revise it to offer something else, or withdraw it.");
         if (make && !ask.draft) return refused(`Ask ${r} is in words only, so there is no written-out change to make. Reply in words, or make the change yourself with start_draft and the documentId, then send it.`);
         const done = await options.answerAsk(id, r, make ? "accept" : "reply", reply || undefined, latest.head.hash);
         const page = `${publicUrl}/d/${id}`;
@@ -2359,7 +2361,7 @@ export function createConnector(options: ConnectorOptions) {
         if (state.withdrawn || isExpired(doc, now())) return refused("Nothing sent. This agreement can't be signed any more.", { code: "closed", reminded: false });
         const done = await options.remind(id, state.rev, args.signerIds as string[] | undefined);
         if (done === "changed") return refused("Nothing sent. Call list_documents, confirm who is up next and pass their signerIds.", { code: "changed", reminded: false });
-        if (done === "nobody") return refused("Nothing sent. The signer who is next asked for a change. Answer that first.", { code: "paused", reminded: false });
+        if (done === "nobody") return refused(declinedAsk(state) ? "Nothing sent. A signer declined this agreement. Revise it or withdraw it." : "Nothing sent. The signer who is next asked for a change. Answer that first.", { code: "paused", reminded: false });
         if (done === "too_soon") return refused("Nothing sent. Wait 24 hours between reminders. An email was already attempted or is in progress.", { code: "too_soon", reminded: false });
         const who = inList(done.who);
         return drawn(said(done.mailed ? `Reminder emailed to ${who}.` : `The email to ${who} couldn't be confirmed. Check the address with the person. Do not send it again now.`,

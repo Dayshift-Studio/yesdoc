@@ -69,6 +69,7 @@ export function byWords(by: RecordActor | undefined, names: { business: string; 
 /** Builds the record from the log. `readDoc` reads a kept draft by its hash. */
 export async function recordOf(docId: string, lines: LogLine[], check: LogCheck, readDoc: (sha: string) => Promise<Doc>, audience: "full" | "shared" = "full"): Promise<AgreementRecord> {
   const privateRequests = new Set<number>();
+  const declines = new Set<unknown>();
   const entries: RecordEntry[] = [];
   const revs = new Map<number, string>();
   let inForce: string | undefined;
@@ -87,9 +88,10 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
     // explanation or an unaccepted proposal. The original log remains intact.
     if (audience === "shared" && typeof d.r === "number") {
       if (line.kind === "asked" && d.signerId) privateRequests.add(d.r);
+      if (d.declines) declines.add(d.r);
       if (privateRequests.has(d.r) && ["asked", "ask.declined", "ask.replied"].includes(line.kind)) {
         const outcome = line.kind === "asked" ? "submitted" : line.kind === "ask.declined" ? "declined" : "answered";
-        entries.push({ ...base, says: `Change request ${d.r} ${outcome}.` });
+        entries.push({ ...base, says: d.declines ? "A signer declined." : `Change request ${d.r} ${outcome}.` });
         continue;
       }
     }
@@ -126,12 +128,13 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
         entries.push({ ...base, says: "A verification code was requested for a change request." });
         break;
       case "asked": {
+        if (d.declines) declines.add(d.r);
         const wanted = text("draft");
-        entries.push({ ...base, rev: num("rev"), says: `Asked for a change (ask ${num("r")}): ${text("text")}`, ...(wanted ? { changes: await diff(revs.get(num("rev")!) ?? inForce, wanted) } : {}) });
+        entries.push({ ...base, rev: num("rev"), says: d.declines ? `Declined: ${text("text")}` : `Asked for a change (ask ${num("r")}): ${text("text")}`, ...(wanted ? { changes: await diff(revs.get(num("rev")!) ?? inForce, wanted) } : {}) });
         break;
       }
       case "ask.withdrawn":
-        entries.push({ ...base, says: `Change request ${num("r")} withdrawn by the requester.` });
+        entries.push({ ...base, says: declines.has(d.r) ? "The signer who declined can sign again." : `Change request ${num("r")} withdrawn by the requester.` });
         break;
       case "ask.declined":
         entries.push({ ...base, says: `Change request ${num("r")} declined. ${text("note")}` });

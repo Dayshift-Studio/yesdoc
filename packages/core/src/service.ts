@@ -191,6 +191,8 @@ export type Ask = {
   text: string;
   /** Only set when the host verified the requester as this signer. */
   signerId?: string;
+  /** The signer isn't going ahead. It stands until they take it back, or the business revises or withdraws. */
+  declines?: true;
   /** The id of the part or line it is about. */
   about?: string;
   /** The document as the reader would have it, kept as a blob. */
@@ -289,8 +291,17 @@ export function pendingSignerAsk(state: Pick<DocState, "asks">, signerId: string
   return state.asks.find((ask) => ask.signerId === signerId && !ask.answered);
 }
 
+/** A signer said no to what is waiting for signatures, so nobody else is asked to sign it. */
+export const declinedAsk = (state: Pick<DocState, "asks">): Ask | undefined => state.asks.find((ask) => ask.declines && !ask.answered);
+
+/** Whose signature to ask for now: up next, not waiting for an answer, and nobody said no. */
+export function toChase(signers: Doc["signers"], state: Pick<DocState, "asks" | "version">): Doc["signers"] {
+  return declinedAsk(state) ? [] : readyToSign(signers, state.version).filter((one) => !pendingSignerAsk(state, one.id));
+}
+
 function checkPendingAsk(state: DocState, signerId: string) {
   const ask = pendingSignerAsk(state, signerId);
+  if (ask?.declines) throw new YesdocError("ask_pending", "You declined this. Choose “Change my mind” before signing.", { r: ask.r });
   if (ask) throw new YesdocError("ask_pending", "Your change request is waiting for a response. Wait for a reply or withdraw the request before signing.", { r: ask.r });
 }
 
@@ -514,16 +525,20 @@ export class SigningService {
    * page are not asks: the host should apply those instead (see `room`).
    * Supply signerId only after the host verifies this signer's identity. */
   async ask(docId: string, input: {
-    text: string; about?: string; baseRev?: number;
+    text: string; about?: string; baseRev?: number; /** Not going ahead, from a verified signer. The words are optional. */ declines?: boolean;
   } & (
     | { wanted?: Doc | string; signerId?: string; retry?: never }
     | { wanted?: string; signerId?: never; retry: { scope: string; requestId?: string } }
   )): Promise<{ r: number; replayed?: true }> {
-    const text = typeof input?.text === "string" ? unhide(input.text).replace(/\r\n/g, "\n").trim() : "";
+    const text = (typeof input?.text === "string" ? unhide(input.text).replace(/\r\n/g, "\n").trim() : "") || (input?.declines ? "I’m not going ahead with this." : "");
     if (!text) throw new YesdocError("ask_empty", "Say in words what you would like changed.");
     if (text.length > 2000) throw new YesdocError("ask_long", "An ask is up to 2,000 characters.");
     const { doc, state } = await this.doc(docId);
     checkStands(state);
+    if (input.declines) {
+      if (!input.signerId) throw new YesdocError("which_signer", "Only a signer can decline.");
+      if (state.status === "signed") throw new YesdocError("signed", "This agreement is already signed.");
+    }
     const about = input.about === undefined || input.about === "" ? undefined : String(input.about);
     // The log append is the uniqueness boundary across workers. Never put a raw reader
     // identifier or caller-supplied operation ID in the agreement. Verified requests
@@ -552,7 +567,7 @@ export class SigningService {
     const r = state.asks.length + 1;
     try {
       await this.append(state, "asked", { r, text, rev: state.rev, ...(requestHash ? { requestHash } : {}),
-        ...(input.signerId ? { signerId: input.signerId } : {}), ...(about ? { about } : {}), ...(draft ? { draft } : {}) });
+        ...(input.signerId ? { signerId: input.signerId } : {}), ...(input.declines ? { declines: true } : {}), ...(about ? { about } : {}), ...(draft ? { draft } : {}) });
     } catch (error) {
       if (requestHash && error instanceof LogConflict) {
         const winner = replay(await this.state(docId));
@@ -675,6 +690,7 @@ export class SigningService {
     const ask = state.asks.find((one) => one.r === r);
     if (!ask) throw new YesdocError("not_found", `No ask ${r} on ${docId}`);
     if (ask.answered) throw new YesdocError("ask_answered", `Ask ${r} was already answered.`);
+    if (ask.declines) throw new YesdocError("declined", "They declined this agreement. Revise it to offer something else, or withdraw it.");
     await this.append(state, how === "declined" ? "ask.declined" : "ask.replied", { r, note: reason });
   }
 
@@ -2053,6 +2069,7 @@ export function fold(docId: string, lines: LogLine[]): DocState {
           text: d.text as string,
           rev: d.rev as number,
           ...(d.signerId ? { signerId: d.signerId as string } : {}),
+          ...(d.declines ? { declines: true as const } : {}),
           ...(d.about ? { about: d.about as string } : {}),
           ...(d.draft ? { draft: d.draft as string } : {}),
         });

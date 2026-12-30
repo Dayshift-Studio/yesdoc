@@ -54,12 +54,13 @@ export function businessAsks(o: {
   const editor = o.doc.form ? `/business/upload?${mode}=${o.docId}` : `/business/d/${o.docId}/${mode}?form=1`;
   const edit = o.changeOpen ? "Revise change order" : o.signed ? "Prepare change order" : "Prepare revision";
   const approve = o.changeOpen ? "Send revised change order" : o.signed ? "Propose change order" : "Approve and send revision";
-  const heading = o.asks.some(({ ask }) => ask.signerId)
+  const no = waiting.find(({ ask }) => ask.declines)?.ask;
+  const heading = no ? `${signerOf(no)?.name ?? "A signer"} declined` : o.asks.some(({ ask }) => ask.signerId)
     ? (waiting.length ? (waiting.length === 1 ? "Change request" : `${waiting.length} change requests`) : "Request history")
     : (waiting.length ? `${o.to} asks for ${waiting.length === 1 ? "a change" : `${waiting.length} changes`}` : `What ${o.to} asked`);
-  const outcome = (answer: NonNullable<Ask["answered"]>) => {
+  const outcome = (answer: NonNullable<Ask["answered"]>, ask: Ask) => {
     switch (answer.how) {
-      case "withdrawn": return "Withdrawn by the signer";
+      case "withdrawn": return ask.declines ? "They changed their mind" : "Withdrawn by the signer";
       case "closed": return "Closed when you withdrew the agreement";
       case "superseded": return `Superseded by revision ${answer.rev}`;
       case "proposed": return `You proposed a change order in revision ${answer.rev}`;
@@ -78,6 +79,19 @@ export function businessAsks(o: {
         if (!signer) return html`<article class="ask-waiting">
           <p class="ask-meta">${current ? "This signer is no longer on the agreement." : "This request is for an earlier revision."}</p>
           <p class="ask-text">${ask.text}</p>
+        </article>`;
+        if (ask.declines) return html`<article class="ask-waiting signer-request">
+          <p class="ask-meta">${waiting.length > 1 ? html`<strong>${signer.name}</strong> declined · ` : ""}${when(ask.at)} · Revision ${ask.rev}</p>
+          ${missed(ask)}
+          <p class="ask-text">${ask.text}</p>
+          <p class="hint">${o.signed ? "The signed agreement stands. " : ""}Nobody will be asked to sign ${o.signed ? "this change" : "this"} now.</p>
+          <div class="actions">
+            ${o.canBuild && !o.doc.form ? html`<form method="post" action="/business/build">
+              <input type="hidden" name="from" value="${o.docId}">
+              <button>Offer something else</button>
+            </form>` : html`<a class="button" href="${editor}">Offer something else</a>`}
+            <a href="mailto:${encodeURIComponent(signer.email).replace("%40", "@")}">Email ${signer.name}</a>
+          </div>
         </article>`;
         const canApprove = Boolean(ask.draft && changes?.length && preview);
         return html`<article class="ask-waiting signer-request">
@@ -152,7 +166,7 @@ export function businessAsks(o: {
             return html`<li>
               <p class="ask-meta">Requested on revision ${ask.rev} · ${when(ask.at)}</p>
               <p class="ask-text">${ask.text}</p>
-              <p class="ask-meta">${outcome(answer)} · ${when(answer.at)}</p>
+              <p class="ask-meta">${outcome(answer, ask)} · ${when(answer.at)}</p>
             </li>`;
           })}</ul></details>`
         : ""
