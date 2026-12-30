@@ -15,7 +15,7 @@ import { html, paragraphs, when, type Html, inList } from "./html.ts";
 import { signingOrder } from "./signing-order.ts";
 import type { AgentMark } from "./desk.ts";
 import { dayOf } from "./completed-email.ts";
-import { noPayDate, PAY_WHEN } from "./pay-reminders.ts";
+import { noPayDate, owedNow, PAY_WHEN } from "./pay-reminders.ts";
 import type { Reminders } from "./reminders.ts";
 import { clausesOf, type Clause } from "./clauses.ts";
 import { agentMark } from "./marks.ts";
@@ -419,7 +419,7 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
               at
                 ? html`<span class="step-standing ${at.status}">${lineSays(at, currency, standing!.from)}</span>`
                 : step.due
-                  ? html`<span class="step-due">${step.date && step.date !== step.due ? html`<strong>${step.date}</strong> · ${step.due}` : html`<strong>${step.due}</strong>`}</span>${step.every && standing ? html`<span class="step-standing">${along(step.id)}</span>` : ""}`
+                  ? html`<span class="step-due">${step.date && step.date !== step.due ? html`<strong>${longDate(step.date)}</strong> · ${step.due}` : html`<strong>${step.date ? longDate(step.date) : step.due}</strong>`}</span>${step.every && standing ? html`<span class="step-standing">${along(step.id)}</span>` : ""}`
                   : ""
             }</span>
           ${step.cents !== undefined ? html`<span class="amount">${money(step.cents, currency)}${at?.status === "paid" && step.cents > 0
@@ -437,7 +437,7 @@ function lineSays(step: Obligation, currency: string, from: string): string {
   if (settledStatus(step.status) || !step.date) return standingSays(step, currency, from);
   const refund = step.refundedCents ? `${money(step.refundedCents, currency)} refunded · ` : "";
   const left = step.cents !== undefined && step.leftCents && (step.leftCents < step.cents || refund) ? `${money(step.leftCents, currency)} left, ` : "";
-  const when = step.status === "overdue" ? `was due ${step.date}` : step.status === "today" ? "due today" : `due ${step.date}`;
+  const when = step.status === "overdue" ? `was due ${longDate(step.date)}` : step.status === "today" ? "due today" : `due ${longDate(step.date)}`;
   return `${refund}${left}${when}`.replace(/^./, (first) => first.toUpperCase());
 }
 
@@ -472,10 +472,18 @@ export function termEffect(before: Obligations | undefined, after: Obligations |
 
 /** Use the same earliest open step and remaining amount as the schedule.
  * The signed total stays on the document, even after a partial payment. */
-function signedNext(due: Obligations | undefined, frozen: FrozenDoc): Html {
-  if (!due) return html``;
+function signedNext(due: Obligations | undefined, frozen: FrozenDoc, state: DocState): Html {
+  // The same reading as the reminders: money already on an invoice isn't asked for again by the schedule.
+  const { owed } = owedNow(state, { frozen, due }, new Date().toISOString().slice(0, 10));
+  const bills = owed.flatMap((one) => {
+    const bill = state.invoices.find((invoice) => one.key === `invoice ${invoice.i}`);
+    return bill ? [html`<div class="signed-next">
+      <span>${one.text}<small>${one.date ? html`Due ${longDate(one.date)} · ` : ""}<a href="/d/${state.docId}/invoice/${bill.i}.pdf">View invoice</a></small></span>
+      <strong>${amountWithCurrency(one.cents, frozen.currency)}</strong></div>`] : [];
+  });
+  if (!due) return html`${bills}`;
   const { currency, totalCents: signedTotal } = frozen;
-  const amounts = html`
+  const amounts = html`${bills}
     ${due.term && due.agreedCents !== undefined && due.agreedCents !== signedTotal ? html`<div class="signed-next"><span>Current total</span>
       <strong>${amountWithCurrency(due.agreedCents, currency)}</strong></div>` : ""}
     ${due.owedBackCents ? html`<div class="signed-next"><span>Refund due</span>
@@ -484,14 +492,16 @@ function signedNext(due: Obligations | undefined, frozen: FrozenDoc): Html {
     if (due.owedBackCents || !due.steps.length) return amounts;
     const prices = due.steps.filter(item => item.cents);
     const paid = prices.length && prices.every(item => item.status === "paid" && !item.heldCents);
-    return html`${amounts}<div class="signed-next complete">${paid ? "Paid in full" : "Schedule complete"}</div>`;
+    return bills.length ? amounts : html`${amounts}<div class="signed-next complete">${paid ? "Paid in full" : "Schedule complete"}</div>`;
   }
   const row = (step: Obligation) => {
+    const own = bills.length && step.leftCents ? owed.find((one) => one.key === step.id)?.cents ?? 0 : step.leftCents;
+    if (own === 0 && step.leftCents) return "";
     const timing = step.part === due.term?.id && step.date ? longDate(step.date)
       : step.status === "today" ? "Due today"
       : step.date ? `${step.status === "overdue" ? "Overdue since" : "Due"} ${longDate(step.date)}`
       : step.due || "No date set";
-    const left = step.leftCents;
+    const left = own;
     return html`<div class="signed-next ${step.status}">
       <span>${paymentLabel(step, frozen)}<small>${timing}</small></span>
       ${left === undefined ? "" : html`<strong>${amountWithCurrency(left, currency)}${step.cents && left < step.cents ? " left" : ""}</strong>`}
@@ -514,7 +524,7 @@ function ladderView(title: string | undefined, rungs: SettledRung[], mark: (id: 
           <span class="rung-back">${back(rung.percent)}${mark(rung.id)}</span>
           <span class="rung-bar"><i class="p-${Math.round(rung.percent / 10) * 10}"></i></span>
           <span class="rung-when">${rung.span}</span>
-          ${rung.until ? html`<span class="rung-until">Cancel by <strong>${rung.until}</strong></span>` : ""}
+          ${rung.until ? html`<span class="rung-until">Cancel by <strong>${longDate(rung.until)}</strong></span>` : ""}
           ${rung.id === now ? html`<span class="rung-now">If you cancelled today</span>` : ""}
         </li>`,
       )}
@@ -529,9 +539,9 @@ function termView(title: string | undefined, term: SettledTerm, mark: (id: strin
   return html`<h2 class="lines-title">${title ?? "Term"}${mark(id)}</h2>
     <dl class="term">
       <div><dt>Runs for</dt><dd>${length}</dd></div>
-      <div><dt>Starts</dt><dd>${term.starts ?? term.startsSays}</dd></div>
-      <div><dt>${term.renews ? "Then" : "Ends"}</dt><dd>${term.renews ? again === 1 ? html`month to month${term.ends ? html` after <strong>${term.ends}</strong>` : ""}` : html`renews for ${runs(again)} at a time${term.ends ? html`, starting after <strong>${term.ends}</strong>` : ""}` : (term.ends ?? `${length} after it starts`)}</dd></div>
-      ${term.noticeDays !== undefined ? html`<div><dt>Notice</dt><dd>${term.noticeDays} days${term.noticeBy ? html`, by <strong>${term.noticeBy}</strong>` : term.renews ? " before it renews" : ""}</dd></div>` : ""}
+      <div><dt>Starts</dt><dd>${term.starts ? longDate(term.starts) : term.startsSays}</dd></div>
+      <div><dt>${term.renews ? "Then" : "Ends"}</dt><dd>${term.renews ? again === 1 ? html`month to month${term.ends ? html` after <strong>${longDate(term.ends)}</strong>` : ""}` : html`renews for ${runs(again)} at a time${term.ends ? html`, starting after <strong>${longDate(term.ends)}</strong>` : ""}` : term.ends ? longDate(term.ends) : `${length} after it starts`}</dd></div>
+      ${term.noticeDays !== undefined ? html`<div><dt>Notice</dt><dd>${term.noticeDays} days${term.noticeBy ? html`, by <strong>${longDate(term.noticeBy)}</strong>` : term.renews ? " before it renews" : ""}</dd></div>` : ""}
     </dl>`;
 }
 
@@ -2154,6 +2164,8 @@ export function livePage(options: {
   view: Shown;
   /** What changed since the revision the reader last read, when there is one. */
   changed?: { from: number; to: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; returning: boolean };
+  /** Who signed a version this one replaced, and has to sign again. */
+  signAgain?: string[];
   /** A change order to the signed version, waiting for the reader. */
   order?: { k: number; since: number; changes: Change[]; notes: { rev: number; at: string; note: string }[]; wasTotalCents?: number; agreedTotal?: number };
   /** Where this document is served as data. */
@@ -2406,6 +2418,7 @@ export function livePage(options: {
                 ? html`<ul class="changes">${changed.changes.map((c) => html`<li class="${c.change}">${c.say}</li>`)}</ul>`
                 : html`<p>Nothing in the document itself reads differently.</p>`
             }
+            ${options.signAgain?.length ? html`<p>${inList(options.signAgain)} signed the earlier version, and ${options.signAgain.length === 1 ? "needs" : "need"} to sign this one too.</p>` : ""}
           </section>`
         : ""
     }
@@ -2508,7 +2521,7 @@ function settled(frozen: FrozenDoc, changeHref?: string, changes: Change[] = [],
       case "field":
         return html`<div class="ask answered">
           <p class="asked"><span>${part.ask}${mark(part.id)}</span>${change(part.id)}</p>
-          ${part.value === undefined ? html`<p class="hint">Left blank</p>` : html`<p class="answer">${String(part.value)}</p>`}
+          ${part.value === undefined ? html`<p class="hint">Left blank</p>` : html`<p class="answer">${part.type === "date" ? longDate(String(part.value)) : String(part.value)}</p>`}
         </div>`;
       case "acknowledge":
         return html`<div class="ask answered ack">
@@ -2833,7 +2846,7 @@ export function signedPage(options: { setup?: boolean; frozen: FrozenDoc; state:
         </p>
         <a class="button" href="${pdf}?download=1">Download signed PDF</a>
       </div>
-      ${summarized ? signedNext(options.due, frozen) : ""}
+      ${summarized ? signedNext(options.due, frozen, state) : ""}
     </section>
     ${schedulePanel(state, frozen.signers)}
     ${options.checkout || lastTest ? html`<section id="checkout" aria-label="Test payments">

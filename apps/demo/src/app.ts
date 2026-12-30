@@ -115,7 +115,7 @@ import { pdfApproval } from "./pdf-approval.ts";
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions, inList } from "./html.ts";
 import { signingOrder } from "./signing-order.ts";
 import { letterHtml, letterText, plainLook, type Letter, type Link, type Look } from "./email.ts";
-import { completedLetter, dayOf, invoiceLetter, invoiceReceiptLetter, paymentLetter, refundLetter, senderSubject, stepLine, type Signature } from "./completed-email.ts";
+import { completedLetter, dayOf, invoiceLetter, invoiceReceiptLetter, invoiceVoidedLetter, paymentLetter, refundLetter, senderSubject, stepLine, whatChanged, type Signature } from "./completed-email.ts";
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
 import { amountWithCurrency, invoiceBalance } from "./amount.ts";
 import { currentReminders, reminderAudience, sameReminderTargets, signingAudience } from "./reminder-consent.ts";
@@ -1222,6 +1222,8 @@ export function createApp(options: AppOptions) {
   }
 
   // A bookkeeping failure must never trigger a second send or block a reader.
+  const oneLiner = (text: string) => text.replace(/\s+/g, " ").trim();
+
   async function rememberDelivery(id: string, event: Parameters<DocIndex["recordDelivery"]>[1]) {
     if (options.demo) return;
     try { await docs.recordDelivery(id, event); }
@@ -1275,6 +1277,10 @@ export function createApp(options: AppOptions) {
       return current(latest) ? latest : undefined;
     };
     const others = (signer: Doc["signers"][number]) => draft.signers.filter((one) => one.id !== signer.id).map((one) => oneLine(one.name));
+    // What reads differently goes in the email, so nobody has to open the page and compare. The first look at it carries it, not each reminder.
+    const news = !reminder && !turnReady && revision > 1;
+    const what = news ? change ? (await service.changeOrder(docId))?.changes : (await service.changes(docId, revision - 1)).changes : undefined;
+    const signedEarlier = news ? await signedBefore(docId, revision - 1) : new Set<string>();
     const failed: string[] = [];
     const attempted: string[] = [];
     const external = new Set<string>();
@@ -1303,8 +1309,10 @@ export function createApp(options: AppOptions) {
                 : revisedNote
                   ? `${from} revised this agreement. ${oneLine(revisedNote)}`
                   : `${from} sent you this agreement to read and sign.`,
+            ...(signedEarlier.has(signer.id) ? [`You signed the earlier version. That signature doesn’t carry over, so please review and sign again.`] : []),
           ],
           card: { title, from },
+          ...(what?.length ? { sections: [whatChanged(what)] } : {}),
           button: { label: change ? "See the change" : "Open the agreement", href: signerLink },
           note: change
             ? "The signed terms stay in effect until everyone signs the change."
@@ -1380,6 +1388,13 @@ export function createApp(options: AppOptions) {
       ...(attempted.some(id => !failed.includes(id)) ? { mailedAt: now().toISOString() } : {}),
     });
     return failed.length === 0 && attempted.length === recipients.length;
+  }
+
+  /** Who had signed a version that a later revision replaced: their signature doesn't carry over. */
+  async function signedBefore(docId: string, sinceRev: number): Promise<Set<string>> {
+    const { lines } = await service.audit(docId);
+    const gone = new Set<unknown>(lines.flatMap((one) => one.kind === "revised" && (one.data.rev as number) > sinceRev && one.data.discards ? [one.data.discards] : []));
+    return new Set(lines.flatMap((one) => one.kind === "signature" && gone.has(one.data.n) && typeof one.data.signer === "string" ? [one.data.signer] : []));
   }
 
   /** The one email for a document someone sent to their own address. They did the sender's part in their chat; this hands them the client's, then points back to the sender's side. */
@@ -2039,6 +2054,9 @@ export function createApp(options: AppOptions) {
     if (!asked) view.problems = [];
     const seen = seenBy(ctx, state.rev);
     const changed = seen.base < state.rev ? { ...(await service.changes(docId, seen.base)), returning: seen.returning } : undefined;
+    // Someone who already signed must not take the new version for the one they signed.
+    const earlier = changed && await signedBefore(docId, seen.base);
+    const signAgain = earlier?.size ? doc.signers.filter((one) => earlier.has(one.id)).map((one) => one.name) : [];
     // The person this was sent to, signed in: their own agent's notes and answers are here, and they can ask it from the page.
     const me = oauth ? await desk.viewer(ctx.account, docId, doc, state.rev) : undefined;
     const noted = await readerNotes.shown(docId, notesKey(ctx) ?? me?.key, doc, state.rev);
@@ -2067,6 +2085,7 @@ export function createApp(options: AppOptions) {
           state,
           view,
           changed,
+          signAgain,
           order,
           expired: isExpired(doc, now()),
           dataUrl: `${linkOf(docId)}/doc.json`,
@@ -2829,31 +2848,52 @@ export function createApp(options: AppOptions) {
     const next = new Set(readyToSign(doc.signers, state.version).map((one) => one.id));
     await service.withdraw(docId, { note, reviewedHead });
     if (!options.links || options.demo) return {};
-    const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-    const from = oneLine(doc.from.name), title = oneLine(doc.title);
+    const from = oneLiner(doc.from.name);
     const reason = note && unhide(note).trim();
+    return { mailed: await tellTakenBack(doc, doc.signers.filter((one) => signed.has(one.id) || next.has(one.id)), oneLiner(`${from} withdrew ${doc.title}`), (signer) => ({
+      preview: "It can no longer be signed.",
+      lead: [`Hello ${oneLiner(signer.name)},`, `${from} withdrew this agreement before everyone signed. ${signed.has(signer.id) ? "You had signed, but it was never completed, so there is" : "It can no longer be signed, and there is"} nothing for you to do.`],
+      ...(reason ? { quote: reason } : {}),
+      foot: "Sent with YesDoc.",
+    })) };
+  }
+
+  /** Takes back a change to a signed agreement, and tells everyone who was asked to sign it. */
+  async function withdrawOpenChange(docId: string, reviewedHead: string): Promise<{ mailed?: boolean }> {
+    const { doc, state } = await service.doc(docId);
+    const signed = new Set(state.version?.signatures.map((one) => one.signer));
+    const next = new Set(readyToSign(doc.signers, state.version).map((one) => one.id));
+    await service.withdrawChange(docId, reviewedHead);
+    if (!options.links || options.demo || !state.signed) return {};
+    const from = oneLiner(doc.from.name);
+    return { mailed: await tellTakenBack(doc, doc.signers.filter((one) => signed.has(one.id) || next.has(one.id)), oneLiner(`${from} withdrew the change to ${doc.title}`), (signer) => ({
+      preview: "The signed agreement stays as it is.",
+      lead: [`Hello ${oneLiner(signer.name)},`, `${from} withdrew the change they proposed. ${signed.has(signer.id) ? "You had signed it, but it was never completed. " : ""}The agreement signed ${dayOf(state.signed!.at, doc.timeZone ?? service.timeZone)} stays as it is, and there is nothing for you to do.`],
+      button: { label: "Open the agreement", href: linkOf(docId) },
+      foot: "Sent with YesDoc. Keep this link private. Anyone with it can view the agreement.",
+    })) };
+  }
+
+  /** One email each to the people who were asked to sign something that no longer needs it. */
+  async function tellTakenBack(doc: Doc, people: Doc["signers"], subject: string, write: (signer: Doc["signers"][number]) => Letter): Promise<boolean> {
+    const { mailer } = options.links!;
+    const from = oneLiner(doc.from.name);
     const replyTo = replyToOf(doc.from.email);
     let mailed = true;
-    for (const signer of doc.signers.filter((one) => signed.has(one.id) || next.has(one.id))) {
+    for (const signer of people) {
       try {
-        await options.links.mailer.send({
+        await mailer.send({
           to: signer.email,
           ...(replyTo ? { replyTo } : {}),
-          subject: oneLine(`${from} withdrew ${title}`),
-          ...(await letter(doc.brand, from, {
-            preview: "It can no longer be signed.",
-            lead: [`Hello ${oneLine(signer.name)},`, `${from} withdrew this agreement before everyone signed. ${signed.has(signer.id) ? "You had signed, but it was never completed, so there is" : "It can no longer be signed, and there is"} nothing for you to do.`],
-            ...(reason ? { quote: reason } : {}),
-            card: { title },
-            foot: "Sent with YesDoc.",
-          })),
+          subject,
+          ...(await letter(doc.brand, from, { card: { title: oneLiner(doc.title) }, ...write(signer) })),
         });
       } catch {
         mailed = false;
         log("yesdoc.delivery.withdraw_failed");
       }
     }
-    return { mailed };
+    return mailed;
   }
 
   async function withdrawStep(ctx: Ctx, docId: string, body: URLSearchParams) {
@@ -2863,8 +2903,8 @@ export function createApp(options: AppOptions) {
       if (change) {
         // A change can be withdrawn and replaced between two page loads.
         // Even a form from before this check must come back for review.
-        await service.withdrawChange(docId, body.get("changeHead") ?? "");
-        return redirect(ctx, `/business/d/${docId}?did=withdrawn`);
+        const { mailed } = await withdrawOpenChange(docId, body.get("changeHead") ?? "");
+        return redirect(ctx, `/business/d/${docId}?did=withdrawn${mailed === undefined ? "" : mailed ? "-mailed" : "-unmailed"}`);
       }
       const { mailed } = await withdrawAgreement(docId, note || undefined, body.get("head") ?? "");
       return redirect(ctx, `/business/d/${docId}?did=recalled${mailed === undefined ? "" : mailed ? "-mailed" : "-unmailed"}`);
@@ -2909,7 +2949,11 @@ export function createApp(options: AppOptions) {
     try {
       if (how === "reopen") {
         await service.reopenStep(docId, stepId, reviewedHead);
-        return redirect(ctx, `/business/d/${docId}?did=step-reopened#due`);
+        const { signed } = await service.state(docId);
+        const step = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
+        const doc = await frozenOf(docId, signed!.n);
+        const told = await signedNotice(docId, doc.n, `Not done yet: ${step?.text ?? stepId}`, [`corrected the record: "${step?.text ?? stepId}" is not done yet under "${doc.title}".`]);
+        return redirect(ctx, `/business/d/${docId}?did=${!options.links ? "step-reopened" : told ? "step-reopened-mailed" : "step-reopened-unmailed"}#due`);
       }
       const note = (body.get("note") ?? "").trim();
       await service.markStep(docId, stepId, note, reviewedHead);
@@ -3750,6 +3794,8 @@ export function createApp(options: AppOptions) {
     "step-done": { ok: "Marked done. Your client sees it on their link." },
     "step-done-unmailed": unconfirmed("Marked done"),
     "step-reopened": { ok: "Marked not done." },
+    "step-reopened-mailed": { ok: "Marked not done. The client was emailed the correction." },
+    "step-reopened-unmailed": unconfirmed("Marked not done"),
     "sent-mailed": { ok: "Sent. The signer was emailed their link." },
     "sent-unmailed": { error: "The document is ready, but the email with the link could not be sent. Share the link below yourself, or try the email again." },
     revised: { ok: "Revision sent. The same link now shows it." },
@@ -3759,6 +3805,8 @@ export function createApp(options: AppOptions) {
     "proposed-mailed": { ok: "Change order sent. The signer was emailed that there is a change to sign." },
     "proposed-unmailed": { error: "The change order is live on the same link, but the email about it could not be sent." },
     withdrawn: { ok: "Change order withdrawn. The signed version stands as it did." },
+    "withdrawn-mailed": { ok: "Change order withdrawn. The signed version stands as it did, and everyone you asked to sign the change was emailed." },
+    "withdrawn-unmailed": { error: "Change order withdrawn. The signed version stands as it did. We couldn’t confirm the email to everyone you asked to sign the change, so let them know directly." },
     recalled: { ok: "Agreement withdrawn. Nobody can sign it." },
     "recalled-mailed": { ok: "Agreement withdrawn. Nobody can sign it, and the signers you invited were emailed." },
     "recalled-unmailed": { error: "Agreement withdrawn. Nobody can sign it. We couldn’t confirm the email to every signer, so let them know directly." },
@@ -3774,6 +3822,8 @@ export function createApp(options: AppOptions) {
     "step-refunded": { ok: "Refund recorded. Your client sees it on the line." },
     "part-paid": { ok: "Payment recorded. The link shows the sealed receipt and what is still owing." },
     voided: { ok: "Invoice voided. Its amount can be invoiced again." },
+    "voided-mailed": { ok: "Invoice voided. The client was emailed not to pay it, and its amount can be invoiced again." },
+    "voided-unmailed": { error: "Invoice voided. Its amount can be invoiced again. We couldn’t confirm the email to the client, so tell them directly not to pay it." },
     mailed: { ok: "The signer was emailed their link." },
     "reminder-wait": { error: "No new email sent. Please wait 24 hours between reminders." },
     "retry-wait": { error: "No new email sent. The last attempt has finished or is still going out. Check below in a few minutes." },
@@ -4725,7 +4775,10 @@ export function createApp(options: AppOptions) {
         did = options.links && !mailed ? "paid-unmailed" : paid.collectibleCents === 0 ? "paid-limit" : paid.owingCents ? "part-paid" : "paid";
       } else {
         await service.voidInvoice(docId, i, said("note"), head);
-        did = "voided";
+        const invoice = state.invoices.find(inv => inv.i === i)!;
+        const mailed = await signedNotice(docId, doc.n, `Invoice ${invoice.number ?? i} voided`,
+          invoiceVoidedLetter(doc, linkOf(docId), invoice.number ?? i, amountWithCurrency(invoice.amountCents, doc.currency), said("note")));
+        did = !options.links ? "voided" : mailed ? "voided-mailed" : "voided-unmailed";
       }
     } catch (problem) {
       if (problem instanceof LogConflict) return staleBilling(ctx, docId, "billing");

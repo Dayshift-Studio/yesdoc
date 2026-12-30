@@ -2922,7 +2922,7 @@ test("after signing, the link says what is next in the schedule, and the busines
 
   // Each payment line remains on the agreement. The summary follows the earliest open step.
   assert.match(page, /<span class="step-standing today">Due today<\/span>/);
-  assert.match(page, /<span class="step-standing upcoming">Due 2027-05-29<\/span>/);
+  assert.match(page, /<span class="step-standing upcoming">Due May 29, 2027<\/span>/);
   assert.doesNotMatch(summary(page), /Balance/);
 
   // The business records an e-Transfer on the deposit line: part, then the rest.

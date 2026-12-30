@@ -14,6 +14,7 @@ import test from "node:test";
 import { fileSealKey, memoryMailer, mailCodeSender, money, refundSays, SigningService, SqliteStore, type DocInput, type FrozenDoc } from "@yesdoc/core";
 
 import { createApp } from "../src/app.ts";
+import { longDate } from "../src/views.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 
 const KEY = "a-long-business-key";
@@ -133,13 +134,13 @@ function mustSay(frozen: FrozenDoc): string[] {
         out.push(part.ask, part.picked.text);
         break;
       case "field":
-        out.push(part.ask, ...(part.value === undefined ? [] : [String(part.value)]));
+        out.push(part.ask, ...(part.value === undefined ? [] : [part.type === "date" ? longDate(String(part.value)) : String(part.value)]));
         break;
       case "schedule":
-        for (const step of part.steps) out.push(step.text, ...(step.cents === undefined ? [] : [cash(step.cents)]), ...(step.date ? [step.date] : []));
+        for (const step of part.steps) out.push(step.text, ...(step.cents === undefined ? [] : [cash(step.cents)]), ...(step.date ? [longDate(step.date)] : []));
         break;
       case "ladder":
-        for (const rung of part.rungs) out.push(rung.span, refundSays(rung.percent), ...(rung.until ? [rung.until] : []));
+        for (const rung of part.rungs) out.push(rung.span, refundSays(rung.percent), ...(rung.until ? [longDate(rung.until)] : []));
         break;
       case "term":
         out.push(part.title ?? "Term");
@@ -169,7 +170,8 @@ const pageWords = (page: string) =>
 const cardWords = (view: { parts: { hidden?: true }[] }): string => {
   const strings = (value: unknown, key = ""): string[] =>
     typeof value === "string" ? (/url$|^link$/i.test(key) ? [] : [value]) : typeof value === "number" ? [String(value)] : Array.isArray(value) ? value.flatMap((one) => strings(one)) : value && typeof value === "object" ? Object.entries(value).flatMap(([k, v]) => strings(v, k)) : [];
-  return flat(strings({ ...view, parts: view.parts.filter((part) => !part.hidden) }).join(" "));
+  // The card writes each day out as it draws it.
+  return flat(strings({ ...view, parts: view.parts.filter((part) => !part.hidden) }).join(" ")).replace(/\b\d{4}-\d\d-\d\d\b/g, longDate);
 };
 
 /** The PDF's words in the order they are drawn: a line that wraps reads on. */

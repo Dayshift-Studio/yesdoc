@@ -9,7 +9,7 @@ const doc: Doc = {
   signers: [{ id: "recipient", name: "Recipient", email: "recipient@example.test" }],
   parts: [{ kind: "lines", id: "work", items: [{ id: "session", text: "Session", qty: 1, unitCents: 50000 }] }],
 };
-const state = { docId: doc.id, signed: { n: 1, at: "2026-12-20T12:00:00Z" }, invoices: [], nodes: [] } as unknown as DocState;
+const state = { docId: doc.id, signed: { n: 1, at: "2026-12-20T12:00:00Z" }, invoices: [], stepPayments: [], paidCents: 0, invoicedCents: 0, nodes: [] } as unknown as DocState;
 const price: Obligation = { id: "pay", part: "schedule", text: "Final balance", cents: 50000, leftCents: 50000, status: "open" };
 
 function summary(due: Obligations, currency = "CAD") {

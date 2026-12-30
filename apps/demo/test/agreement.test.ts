@@ -572,8 +572,8 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   const date = page.getByLabel("What is the wedding date?", { exact: true });
   await date.fill("2027-06-12");
   await date.blur();
-  await page.locator("#s-refunds").getByText("2027-05-13").waitFor();
-  await page.locator("#s-term").getByText("2028-06-11").waitFor();
+  await page.locator("#s-refunds").getByText("May 13, 2027").waitFor();
+  await page.locator("#s-term").getByText("Jun 11, 2028").waitFor();
 
   const refreshUrl = `${base}/d/${id}`;
   await page.route(refreshUrl, (route: any) => route.abort());
@@ -584,10 +584,10 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   assert.equal(await date.inputValue(), "2027-07-14");
   await page.unroute(refreshUrl);
   await retry.click();
-  await page.locator("#s-refunds").getByText("2027-06-14").waitFor();
+  await page.locator("#s-refunds").getByText("Jun 14, 2027").waitFor();
   assert.equal(page.url(), refreshUrl);
-  await page.locator("#s-term").getByText("2028-07-13").waitFor();
-  await page.locator("#s-payments").getByText("2027-06-30").waitFor();
+  await page.locator("#s-term").getByText("Jul 13, 2028").waitFor();
+  await page.locator("#s-payments").getByText("Jun 30, 2027").waitFor();
   await page.getByLabel("Where is it?", { exact: true }).fill("The Old Mill");
   await page.getByLabel("We have read the cancellation terms.", { exact: true }).check();
   await page.getByRole("button", { name: "Continue to sign" }).click();

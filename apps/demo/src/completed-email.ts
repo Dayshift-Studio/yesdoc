@@ -147,6 +147,27 @@ export function invoiceLetter(doc: FrozenDoc, link: string, sent: { i: number; n
   };
 }
 
+/** An invoice the business took back. The client may be about to pay it. */
+export function invoiceVoidedLetter(doc: FrozenDoc, link: string, number: string | number, amount: string, note: string): Letter {
+  return {
+    preview: "There is nothing to pay on it.",
+    lead: [`${oneLine(doc.from.name)} voided invoice ${number} for ${amount}. There is nothing to pay on it.`],
+    ...(note ? { quote: oneLine(note) } : {}),
+    card: { kicker: `Invoice ${number} · Voided`, title: oneLine(doc.title) },
+    button: { label: "Open the agreement", href: link },
+  };
+}
+
+/** What a new revision reads differently, for the email about it. A long list ends on the page. */
+export function whatChanged(changes: { say: string }[], most = 6): NonNullable<Letter["sections"]>[number] {
+  const left = changes.length - most;
+  return {
+    title: "What changed",
+    items: changes.slice(0, most).map((one) => clip(one.say, 240)),
+    ...(left > 0 ? { more: `And ${left} more ${left === 1 ? "change" : "changes"}, marked on the page.` } : {}),
+  };
+}
+
 /** What each side agreed to, from the signed version: the business's lines, the client's answers and ticks. */
 export function agreedBySide(frozen: FrozenDoc): { business: string[]; client: string[]; both: string[] } {
   const business: string[] = [];
