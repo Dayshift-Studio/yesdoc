@@ -60,6 +60,7 @@ def inventory(path, original_tables=None):
     rows, files = {}, {}
     pilot = {"pilot": 0, "waitlist": 0}
     blobs, events, seals = {}, [], []
+    signed, copies = set(), set()
     with zipfile.ZipFile(path) as archive:
         if len(set(archive.namelist())) != len(archive.namelist()):
             raise ValueError()
@@ -82,9 +83,16 @@ def inventory(path, original_tables=None):
                             slot = {"pilot.requested": "pilot", "pilot.waitlisted": "waitlist"}
                             pilot[slot[row["kind"]]] += 1
                         elif table == "log":
-                            sealed = json.loads(row["data"]).get("sealed")
-                            if sealed is not None:
+                            data = json.loads(row["data"])
+                            sealed = data.get("sealed")
+                            # Delivery attempts reference a final signed PDF. Each
+                            # recipient and retry reuses the same indexed seal.
+                            if row["docId"].startswith("host:copies:"):
+                                copies.add((row["docId"].removeprefix("host:copies:"), data["n"], data["sealed"]))
+                            elif sealed is not None:
                                 events.append((row["docId"], sealed))
+                                if row["kind"] == "signed":
+                                    signed.add((row["docId"], data["n"], sealed))
                         elif table == "seals":
                             seals.append((row["docId"], row["sha256"]))
                         elif table == "blobs":
@@ -99,7 +107,7 @@ def inventory(path, original_tables=None):
     if not rows or len(rows.get("_storage", [])) != len(files):
         raise ValueError()
     # Each sealed event writes one seal index row in the same transaction.
-    if sorted(events) != sorted(seals) or any(sha not in blobs for _, sha in seals):
+    if not copies.issubset(signed) or sorted(events) != sorted(seals) or any(sha not in blobs for _, sha in seals):
         raise ValueError()
     for pieces in blobs.values():
         if sorted(pieces) != [(i, len(pieces)) for i in range(len(pieces))]:

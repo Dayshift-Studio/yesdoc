@@ -8,6 +8,8 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { actAs, byWords, type Actor } from "../src/index.ts";
+import { nextLine } from "../src/log.ts";
+import { recordOf } from "../src/record.ts";
 import { fileSealKey } from "../src/seal-key.ts";
 import { SigningService, type DraftInput } from "../src/service.ts";
 import { SqliteStore } from "../src/store-sqlite.ts";
@@ -32,6 +34,14 @@ const business: Actor = { side: "business", via: "page" };
 const businessAgent: Actor = { side: "business", via: "agent", agent: "Claude\u0007 " };
 const signer: Actor = { side: "signer", via: "page" };
 const signerAgent: Actor = { side: "signer", via: "agent", agent: "ChatGPT" };
+
+test("the shared history preserves every cent of payments and refunds at the safe integer limit", async () => {
+  const data = { step: "balance", amountCents: 8_000_000_000_000_001, method: "wire", paidOn: "2026-12-01" };
+  const paid = nextLine("job", undefined, { kind: "step.paid", data });
+  const refund = nextLine("job", paid, { kind: "step.refunded", data });
+  const history = await recordOf("job", [paid, refund], { ok: true, head: refund.hash, length: 2 }, async () => assert.fail(), "shared");
+  for (const entry of history.entries) assert.match(entry.says, /80000000000000\.01 on 2026-12-01/);
+});
 
 test("the record says who moved, what changed, and what exactly was signed", async () => {
   const store = new SqliteStore(":memory:");

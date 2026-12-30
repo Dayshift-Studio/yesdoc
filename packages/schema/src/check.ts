@@ -1,5 +1,6 @@
-import { hidden } from "./when.ts";
-import { hasUnseen } from "./unseen.ts";
+import { answerAt, hidden } from "./when.ts";
+import { hasUnseen, unhide } from "./unseen.ts";
+import { basisPoints } from "./schedule.ts";
 import type { Answers, Doc, Item, Part, Problem } from "./types.ts";
 
 /** A mobile number in international (E.164) form. */
@@ -333,7 +334,7 @@ export function check(value: unknown): Problem[] {
   if (w.has(doc, "expiresAt")) {
     const v = doc.expiresAt;
     const iso = typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(v);
-    if (!iso || Number.isNaN(Date.parse(v as string)))
+    if (!iso || !realDate(v.slice(0, 10)) || Number.isNaN(Date.parse(v)))
       w.say("expiresAt", `"expiresAt" must be an ISO timestamp with a timezone, such as 2026-12-10T17:00:00Z.`);
   }
   if (w.has(doc, "currency") && (typeof doc.currency !== "string" || !CURRENCY.test(doc.currency)))
@@ -352,6 +353,7 @@ export function check(value: unknown): Problem[] {
       w.say("signers", `"signers" must be a list of 1 to 20 people, each with an "id", "name" and "email".`);
     else {
       const seen = new Set<unknown>();
+      const emails = new Set<string>();
       doc.signers.forEach((s, i) => {
         const at = `signers[${i}]`;
         const o = w.rec(s, at, "A signer", ["id", "name", "email"], ["order", "phone"]);
@@ -359,6 +361,11 @@ export function check(value: unknown): Problem[] {
         w.id(o, at);
         w.str(o, "name", at);
         w.email(o, "email", at);
+        if (typeof o.email === "string" && EMAIL.test(o.email)) {
+          const email = o.email.trim().toLowerCase();
+          if (emails.has(email)) w.say(`${at}.email`, "Each signer needs their own email address.");
+          emails.add(email);
+        }
         if (w.has(o, "phone") && (typeof o.phone !== "string" || !PHONE.test(o.phone)))
           w.say(`${at}.phone`, `"phone" must be a mobile number in international form, such as "+15875550123".`);
         w.int(o, "order", at, 1, 20);
@@ -390,9 +397,48 @@ export function check(value: unknown): Problem[] {
     else {
       doc.parts.forEach((p, i) => part(w, p, `parts[${i}]`));
       across(w, doc.parts);
+      if (!w.problems.length) checkPrices(w, value as Doc);
     }
   }
   return w.problems;
+}
+
+/** The starting picks may fit while a permitted quantity or optional line
+ * later takes the total beyond exact cents. Bound all choices in one pass. */
+function checkPrices(w: Walk, doc: Doc) {
+  let low = 0n, high = 0n;
+  let last = "";
+  const groups = new Map<string, { low: bigint; high: bigint }>();
+  for (const [i, part] of doc.parts.entries()) {
+    if (part.kind !== "lines") continue;
+    for (const [j, line] of part.items.entries()) {
+      last = `parts[${i}].items[${j}].unitCents`;
+      const min = line.qtyRange?.min ?? line.qty;
+      const max = line.qtyRange?.max ?? line.qty;
+      if (!Number.isSafeInteger(max * line.unitCents))
+        return w.say(last, "The highest allowed quantity makes this line too large to price in whole cents.");
+      const a = BigInt(min * line.unitCents), b = BigInt(max * line.unitCents);
+      const least = a < b ? a : b, most = a > b ? a : b;
+      if (line.kind === "choice") {
+        const group = groups.get(line.group!);
+        groups.set(line.group!, {
+          low: group && group.low < least ? group.low : least,
+          high: group && group.high > most ? group.high : most,
+        });
+      } else {
+        low += line.kind === "optional" && least > 0n ? 0n : least;
+        high += line.kind === "optional" && most < 0n ? 0n : most;
+      }
+    }
+  }
+  for (const group of groups.values()) {
+    low += group.low;
+    high += group.high;
+  }
+  for (const bound of [Number(low), Number(high)]) {
+    if (!Number.isSafeInteger(bound) || !Number.isSafeInteger(bound + basisPoints(bound, doc.tax?.bps ?? 0)))
+      return w.say(last, "The prices, allowed quantities and tax can produce a total too large to express in whole cents.");
+  }
 }
 
 const PLACE_KINDS = ["signature", "initials", "date", "name", "text", "check"];
@@ -401,11 +447,13 @@ const FILL_KINDS = ["text", "check"];
 /** An uploaded form and who signs where on it. Whether the pages exist is
  * the host's check: it holds the file. */
 function form(w: Walk, value: unknown, signers: unknown[]) {
-  const f = w.rec(value, "form", `"form"`, ["pdf", "places"], ["name", "fills", "signedOnPaper"]);
+  const f = w.rec(value, "form", `"form"`, ["pdf", "places"], ["name", "fills", "coordinates", "signedOnPaper"]);
   if (!f) return;
   if (w.has(f, "pdf") && (typeof f.pdf !== "string" || !/^[0-9a-f]{64}$/.test(f.pdf)))
     w.say("form.pdf", `"pdf" is the id the upload gave: 64 lowercase hex characters.`);
   w.str(f, "name", "form", 200);
+  if (w.has(f, "coordinates") && f.coordinates !== "display")
+    w.say("form.coordinates", 'Use "display" for positions on the rotated page or leave this out for the original coordinates.');
   if (w.has(f, "fills")) {
     if (!Array.isArray(f.fills) || f.fills.length > 400) {
       w.say("form.fills", `"fills" must be a list of up to 400 filled fields.`);
@@ -453,10 +501,11 @@ function form(w: Walk, value: unknown, signers: unknown[]) {
     if (!PLACE_KINDS.includes(o.kind as string)) w.say(`${at}.kind`, `"kind" is one of ${PLACE_KINDS.map((k) => `"${k}"`).join(", ")}.`);
     else if (o.kind === "signature") signing.add(o.signer);
     w.id(o, at);
-    if (typeof o.id === "string") {
-      if (placeIds.has(o.id)) w.say(`${at}.id`, `Two form places use the id "${o.id}". Give each its own id.`);
-      placeIds.add(o.id);
-    }
+    // The viewer, signer and PDF all use f<index> for an unnamed place.
+    // An explicit id must not redirect another place's entry.
+    const key = typeof o.id === "string" ? o.id : `f${i}`;
+    if (placeIds.has(key)) w.say(`${at}.id`, `Two form places use the id "${key}". Give each its own id.`);
+    placeIds.add(key);
     w.str(o, "label", at, 120);
     w.bool(o, "required", at);
     w.int(o, "page", at, 1, 1000);
@@ -617,13 +666,13 @@ export function checkAnswers(doc: Doc, value: unknown, opts: { complete?: boolea
       acks.delete(id);
     }
     for (const p of choices.values())
-      if (p.picked === undefined && a.choice?.[p.id] === undefined) w.say(`choice.${p.id}`, `Still to answer: ${p.ask}`);
+      if (p.picked === undefined && answerAt(a.choice, p.id) === undefined) w.say(`choice.${p.id}`, `Still to answer: ${p.ask}`);
     for (const p of fields.values()) {
-      const v = a.field?.[p.id];
-      if (p.required !== false && (v === undefined || (typeof v === "string" && v.trim() === "")))
+      const v = answerAt(a.field, p.id);
+      if (p.required !== false && (v === undefined || (typeof v === "string" && unhide(v).trim() === "")))
         w.say(`field.${p.id}`, `Still to fill in: ${p.ask}`);
     }
-    for (const p of acks.values()) if (a.ack?.[p.id] !== true) w.say(`ack.${p.id}`, `Still to tick: ${p.text}`);
+    for (const p of acks.values()) if (answerAt(a.ack, p.id) !== true) w.say(`ack.${p.id}`, `Still to tick: ${p.text}`);
   }
   return w.problems;
 }

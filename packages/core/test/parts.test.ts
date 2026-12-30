@@ -199,6 +199,50 @@ test("a part shown only while something is picked asks nothing when it isn't, an
   }
 });
 
+test("the default price and required clauses agree across sections, including a hidden date left over from an earlier pick", () => {
+  const doc: Doc = { ...listing, parts: [
+    { kind: "lines", id: "first", items: [{ id: "standard", text: "Standard", kind: "choice", group: "constructor", qty: 1, unitCents: 7000 }] },
+    { kind: "lines", id: "second", items: [{ id: "plus", text: "Plus", kind: "choice", group: "constructor", qty: 1, unitCents: 9000 }] },
+    { kind: "field", id: "visit", ask: "Which day?", type: "date", when: { line: "standard" } },
+    { kind: "schedule", id: "schedule", steps: [{ id: "due", text: "Pay", rest: true, due: { field: "visit", days: 1 } }] },
+    { kind: "term", id: "term", months: 3, starts: { field: "visit", days: 0 } },
+    { kind: "ladder", id: "refund", from: "visit", rungs: [{ id: "early", before: 7, percent: 100 }, { id: "late", before: 0, percent: 0 }] },
+  ] };
+  assert.deepEqual(check(doc), []);
+  const initial = previewDoc(doc, { group: {} });
+  assert.equal(initial.shown.totalCents, 7000);
+  assert.deepEqual(initial.todo.map(p => p.at), ["field.visit"]);
+  assert.throws(() => freezeDoc(doc, {}, 1), /Which day/);
+  const field = { visit: "2027-03-01" };
+  const first = freezeDoc(doc, { field }, 1).frozen;
+  assert.equal(first.parts.find(p => p.kind === "schedule")!.steps[0]!.date, "2027-03-02");
+  const other = freezeDoc(doc, { field, group: { constructor: "plus" } }, 2);
+  assert.equal(other.frozen.totalCents, 9000);
+  assert.equal(other.frozen.parts.find(p => p.kind === "schedule")!.steps[0]!.date, undefined);
+  assert.equal(other.frozen.parts.find(p => p.kind === "term")!.term.starts, undefined);
+  assert.equal(other.frozen.parts.find(p => p.kind === "ladder")!.rungs[0]!.until, undefined);
+  assert.deepEqual(freezeDoc(doc, answersOf(doc, other.frozen), 2), other);
+});
+
+test("large exclusive choices and cancelling credits stay exact while impossible prices fail before sending", () => {
+  const top = Number.MAX_SAFE_INTEGER;
+  const items: Draft["items"] = [
+    { id: "a", text: "A", kind: "choice", group: "plan", qty: 1, unitCents: top },
+    { id: "b", text: "B", kind: "choice", group: "plan", qty: 1, unitCents: top - 1 },
+    { id: "extra", text: "Extra", qty: 1, unitCents: 2 },
+    { id: "credit", text: "Credit", qty: 1, unitCents: -top },
+  ];
+  const priced = { ...draft, items, taxBps: 0 };
+  const doc = draftToDoc(priced);
+  assert.deepEqual(check(doc), []);
+  assert.equal(freeze(priced, {}, 1).frozen.totalCents, 2);
+  assert.equal(previewDoc(doc).shown.totalCents, 2);
+  assert.equal(freezeDoc(doc, { group: { plan: "b" } }, 1).frozen.totalCents, 1);
+  const tooMuch = { ...priced, items: items.slice(0, 3) };
+  assert.throws(() => freeze(tooMuch, {}, 1), /too large/);
+  assert.throws(() => freezeDoc(draftToDoc(tooMuch), {}, 1), /too large/);
+});
+
 test("a schedule is worked out from the total and the answers, and printed", async () => {
   const doc: Doc = structuredClone(listing);
   doc.parts.push({
@@ -261,4 +305,12 @@ test("international Latin names and typographic Unicode fold cleanly on the PDF 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the frozen answer contains exactly the visible text in the preview", () => {
+  const doc: Doc = { ...listing, parts: [{ kind: "field", id: "reply", type: "text", ask: "Where?" }] };
+  const answers = { field: { reply: "Front\u200b gate" } };
+  const { shown } = previewDoc(doc, answers);
+  assert.deepEqual(freezeDoc(doc, answers, 1).frozen.parts, shown.parts);
+  assert.throws(() => freezeDoc(doc, { field: { reply: "\u200b" } }, 1), /Still to fill in/);
 });

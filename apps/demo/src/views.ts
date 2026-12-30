@@ -1,3 +1,4 @@
+import { answerAt } from "@yesdoc/schema";
 import { retainerOverview } from "./retainer.ts";
 import { schedulePanel } from "./schedule-view.ts";
 // The page bodies. Nothing here decides anything: each function draws what
@@ -139,6 +140,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
             ${
               options.business && !settled && step.cents === undefined
                 ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/done">
+                    <input type="hidden" name="reviewedHead" value="${state.head.hash}">
                     <input name="note" maxlength="200" placeholder="A line for the client (optional)" aria-label="A line for the client (optional)">
                     <button class="quiet">Mark done</button>
                   </form>`
@@ -146,7 +148,8 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
             }
             ${
               options.business && step.status === "done"
-                ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/reopen"><button class="link">Not done after all</button></form>`
+                ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/reopen">
+                    <input type="hidden" name="reviewedHead" value="${state.head.hash}"><button class="link">Not done after all</button></form>`
                 : ""
             }
             ${
@@ -409,7 +412,7 @@ function onlyIf(part: Doc["parts"][number], doc: Pick<Doc, "parts">): Html {
 }
 
 /** The sender reads over a document an assistant wrote for them, before it goes anywhere. */
-export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "parts">; token: string; totalCents: number; priced: boolean }): Html {
+export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "signers" | "currency" | "parts" | "cc">; token: string; totalCents: number; priced: boolean }): Html {
   const signer = { name: o.input.signers.map((one) => one.name).join(" and ") };
   const asks = o.input.parts.filter((part) => part.kind !== "heading" && part.kind !== "text" && part.kind !== "notice").length;
   return html`<section class="card narrow">
@@ -418,6 +421,8 @@ export function confirmSend(o: { input: Pick<Doc, "title" | "from" | "to" | "sig
     <dl class="facts">
       <dt>To</dt><dd>${o.input.to.name}</dd>
       <dt>Signs</dt><dd>${o.input.signers.map((one) => `${one.name} (${one.email})`).join("; ")}</dd>
+      ${o.input.signers.filter(one => one.phone).map(one => html`<dt>Signing code by text if enabled</dt><dd>${one.name} (${one.phone})</dd>`)}
+      ${o.input.cc?.length ? html`<dt>Also receives the signed PDF and link</dt><dd>${o.input.cc.map(one => one.email).join(", ")}</dd>` : ""}
       ${o.priced ? html`<dt>Total as it starts</dt><dd>${money(o.totalCents, o.input.currency)}</dd>` : ""}
       <dt>In it</dt><dd>${o.input.parts.length} ${o.input.parts.length === 1 ? "part" : "parts"}, ${asks} for the reader to answer</dd>
     </dl>
@@ -999,7 +1004,7 @@ const requestContext = (text?: string) => text
   ? html`<aside class="notice info"><strong>Signer’s request</strong>${paragraphs(text)}</aside>`
   : "";
 
-export function draftForm(options: { fields: Fields; error?: string; revise?: Revise; mails: boolean }): Html {
+export function draftForm(options: { fields: Fields; error?: string; revise?: Revise; sendId: string; mails: boolean }): Html {
   const { fields, revise } = options;
   return html`${revise ? html`<a class="back" href="/business/d/${revise.docId}">${backArrow} ${revise.title}</a>` : ""}
     <header class="page-head">
@@ -1013,7 +1018,7 @@ export function draftForm(options: { fields: Fields; error?: string; revise?: Re
     ${requestContext(revise?.requestText)}
     ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
     <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
-      ${revise ? html`<input type="hidden" name="baseRev" value="${revise.rev}">` : ""}
+      ${revise ? html`<input type="hidden" name="baseRev" value="${revise.rev}">` : html`<input type="hidden" name="sendId" value="${options.sendId}">`}
       ${draftFields(fields)}
       <section class="card">
         <h2>${revise ? (revise.change ? "Send the change order" : "Send the revision") : "Send"}</h2>
@@ -1091,7 +1096,7 @@ function describe(line: LogLine, currency: string, invoices: DocState["invoices"
 }
 
 /** The page for writing a document as parts, the way an agent would. */
-export function jsonForm(options: { json: string; note?: string; problems?: string[]; revise?: Revise; mails: boolean }): Html {
+export function jsonForm(options: { json: string; note?: string; problems?: string[]; revise?: Revise; sendId: string; mails: boolean }): Html {
   const { revise } = options;
   return html`${revise ? html`<a class="back" href="/business/d/${revise.docId}">${backArrow} ${revise.title}</a>` : ""}
     <header class="page-head">
@@ -1110,7 +1115,7 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
     ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
     <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
       <section class="card">
-        ${revise ? html`<input type="hidden" name="baseRev" value="${revise.rev}">` : ""}
+        ${revise ? html`<input type="hidden" name="baseRev" value="${revise.rev}">` : html`<input type="hidden" name="sendId" value="${options.sendId}">`}
         <h2>The document</h2>
         <p class="hint">This is what an agent writes: a list of parts from the YesDoc schema. Parts can be a heading, text, a notice, priced lines, a choice, a field to fill in, or a statement to acknowledge. Leave out "id": it is set when you send.</p>
         <label class="field"><span>Document, as JSON</span><textarea name="json" rows="28" class="code" spellcheck="false" required>${options.json}</textarea></label>
@@ -1147,6 +1152,7 @@ export function businessDoc(options: {
   check: LogCheck;
   mails: boolean;
   failed?: string[];
+  mailReview?: string;
   /** What the signer asked to change. */
   asks?: Html;
   /** Where the signed schedule stands. */
@@ -1186,7 +1192,8 @@ export function businessDoc(options: {
         ${state.signed ? html`<a class="button quiet small" href="/d/${id}/signed/${state.signed.n}.pdf">Sealed PDF</a><a class="button quiet small" href="/business/d/${id}/records.zip" download>Download job records</a>` : ""}
         ${state.status === "frozen" && state.version?.signatures.length ? html`<a class="button quiet small" href="/d/${id}/v/${state.version.n}.pdf?download=1">In-progress PDF</a>` : ""}
         ${draft.form && !options.personalPdf ? html`<a class="button quiet small" href="/business/upload?from=${id}">Use for a new client</a>` : ""}
-        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw"><button class="quiet small">Withdraw the change</button></form>` : ""}
+        ${state.change ? html`<form method="post" action="/business/d/${id}/withdraw">
+                    <input type="hidden" name="reviewedHead" value="${state.head.hash}"><button class="quiet small">Withdraw the change</button></form>` : ""}
         ${options.canAddWork && !options.expired ? html`<a class="button small" href="/business/d/${id}/extra">Propose a change</a>` :
           html`<form method="post" action="/business/build"><input type="hidden" name="from" value="${id}"><button class="small">${state.status !== "signed" ? (state.change ? "Revise the change" : "Revise") : "Propose a change"}</button></form>`}
       </div>
@@ -1299,9 +1306,12 @@ export function businessDoc(options: {
             }
             ${
               options.mails && nextSigners.some(s => !state.asks.some(a => a.signerId === s.id && !a.answered)) && !options.expired && !currencyMismatch
-                ? html`<form method="post" action="/business/d/${id}/send">${options.failed?.length
+                ? options.mailReview ? html`<form method="post" action="/business/d/${id}/send">
+                    <input type="hidden" name="mailReview" value="${options.mailReview}">
+                    ${options.failed?.length
                     ? html`<button name="retry" value="${state.rev}" class="quiet small">Retry failed emails</button>`
                     : html`<button name="rev" value="${state.rev}" class="quiet small">Email reminder</button>`}</form>`
+                  : html`<p role="status">Email status is pending. Check delivery and reload before sending again.</p>`
                 : ""
             }
           </div>
@@ -1413,7 +1423,7 @@ export function formBlock(o: {
               html`<li><span class="signer-dot c${i % 6}" aria-hidden="true"></span>${signer.name}: ${count(signer.id)} ${count(signer.id) === 1 ? "place" : "places"}${doneSet.has(signer.id) ? html` <span class="signer-done">signed</span>` : ""}</li>`,
           )}</ul>`
     }
-    <div class="form-pages" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.signed ? html` data-signed="1"` : ""}${guidePlaces.length && o.who !== "business" ? html` data-places="${JSON.stringify(guidePlaces)}"` : ""}${o.activeSigner ? html` data-active-signer="${o.activeSigner}"` : ""} aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
+    <div class="form-pages" data-form="${o.href}" data-mark-pages="${pages.join(",")}"${o.form.coordinates ? html` data-coordinates="${o.form.coordinates}"` : ""}${o.signed ? html` data-signed="1"` : ""}${guidePlaces.length && o.who !== "business" ? html` data-places="${JSON.stringify(guidePlaces)}"` : ""}${o.activeSigner ? html` data-active-signer="${o.activeSigner}"` : ""} aria-label="The form's pages"><noscript><p><a href="${o.href}">Open the form</a> to read it.</p></noscript></div>
     <p><a class="button quiet" href="${o.href}" target="_blank" rel="noopener">${o.signed ? "Open the sealed PDF" : "Open the form (PDF)"}</a></p>
     ${o.who === "business" || o.signed || o.readOnly ? "" : html`<p class="hint">Below, ${"in plain words"}: what the sender says the form agrees to. If the two ever differ, the form is what you sign.</p>`}
   </section>`;
@@ -1935,7 +1945,7 @@ export function livePage(options: {
           <ul class="items" id="t-${part.id}">${part.items.map(row)}</ul>
           ${part === lastLines ? totals : ""}`;
       case "choice": {
-        const picked = answers.choice?.[part.id] ?? part.picked;
+        const picked = answerAt(answers.choice, part.id) ?? part.picked;
         const at = `choice.${part.id}`;
         return html`<fieldset class="ask ${left.has(at) ? "open" : ""}" id="p-${part.id}">
           <legend>${part.ask}${mark(part.id)}</legend>
@@ -1947,7 +1957,7 @@ export function livePage(options: {
       }
       case "field": {
         const at = `field.${part.id}`;
-        const value = answers.field?.[part.id] ?? "";
+        const value = answerAt(answers.field, part.id) ?? "";
         const needed = part.required !== false;
         const name = `field.${part.id}`;
         const control =
@@ -1966,7 +1976,7 @@ export function livePage(options: {
       case "acknowledge": {
         const at = `ack.${part.id}`;
         return html`<div class="ask ack ${left.has(at) ? "open" : ""}" id="p-${part.id}">
-          <label class="check"><input type="checkbox" name="ack.${part.id}" value="1" ${answers.ack?.[part.id] ? html`checked` : ""} required> <span>${part.text}${mark(part.id)}</span></label>
+          <label class="check"><input type="checkbox" name="ack.${part.id}" value="1" ${answerAt(answers.ack, part.id) === true ? html`checked` : ""} required> <span>${part.text}${mark(part.id)}</span></label>
           ${wrong(at, "Tick this to continue.")}
         </div>`;
       }
@@ -2265,7 +2275,7 @@ export function signPage(options: {
         <p class="hint">You can fill these here or directly on the form pages above — both stay in sync and are stamped into the sealed PDF.</p>
         ${signerFields.map(({ place, key }) => {
           const title = place.label?.trim() || (place.kind === "check" ? `Checkbox (page ${place.page})` : `Field (page ${place.page})`);
-          const saved = options.fields?.[key];
+          const saved = answerAt(options.fields, key);
           if (place.kind === "check") {
             return html`<div class="signer-field-row">
               <label class="check"><input type="checkbox" name="field_c_${key}" value="1" data-pdf-field="${key}"${saved === true ? html` checked` : ""}${place.required ? html` required` : ""}> <span>${title}${place.required ? html` <em class="req-tag">required</em>` : ""}</span></label>

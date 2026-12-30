@@ -56,7 +56,8 @@ const lean = <T extends Record<string, unknown>>(row: T): T => Object.fromEntrie
 /** What one request has read already. A page reads a document's log several
  * times while it is drawn; each read past the first is free. A write to a
  * document drops what was read of it. */
-const reads = new AsyncLocalStorage<Map<string, Promise<unknown>>>();
+type ReadCache = Map<string, Promise<unknown>>;
+const reads = new AsyncLocalStorage<Map<ConvexStore, ReadCache>>();
 
 /** Runs `fn` as one request: reads of the same thing inside it go to Convex once. */
 export function oneRequest<T>(fn: () => T): T {
@@ -116,18 +117,20 @@ export class ConvexStore implements Store {
   }
   /** Read once per request: the same `key` read again in the same request is answered from the first read. */
   private once<T>(key: string, read: () => Promise<T>): Promise<T> {
-    const memo = reads.getStore();
-    if (!memo) return read();
+    const request = reads.getStore();
+    if (!request) return read();
+    const memo = request.get(this) ?? new Map<string, Promise<unknown>>();
+    request.set(this, memo);
     let found = memo.get(key) as Promise<T> | undefined;
     if (!found) {
       found = read();
       memo.set(key, found);
-      found.catch(() => memo.delete(key));
+      found.catch(() => { if (memo.get(key) === found) memo.delete(key); });
     }
     return found;
   }
   private forget(docId: string) {
-    reads.getStore()?.delete(`log:${docId}`);
+    reads.getStore()?.get(this)?.delete(`log:${docId}`);
   }
   private tell<T>(name: string, args: Record<string, unknown> = {}) {
     return this.convex.mutation(fns[name] as FunctionReference<"mutation">, { key: this.key, ...args }) as Promise<T>;
@@ -195,9 +198,15 @@ export class ConvexStore implements Store {
     return (await this.once(`log:${docId}`, () => this.ask<StoredLine[]>("readLog", { docId }))).map(toLine);
   }
 
-  async logHead(docId: string) {
+  async logHead(docId: string, options?: { fresh?: boolean }) {
     // When this request has the whole log already, its last line is the head.
-    const memo = reads.getStore()?.get(`log:${docId}`) as Promise<StoredLine[]> | undefined;
+    const memo = reads.getStore()?.get(this)?.get(`log:${docId}`) as Promise<StoredLine[]> | undefined;
+    if (options?.fresh) {
+      // Another request can change a job while a provider call is pending.
+      const row = await this.ask<StoredLine | null>("logHead", { docId });
+      if (memo && (await memo.catch(() => undefined))?.at(-1)?.hash !== row?.hash) this.forget(docId);
+      return row ? toLine(row) : undefined;
+    }
     if (memo) {
       const lines = await memo.catch(() => undefined);
       if (lines) return lines.length ? toLine(lines[lines.length - 1]!) : undefined;
@@ -329,40 +338,55 @@ export class ConvexStore implements Store {
       },
       add: async (draft) => void (await this.tell("addDraft", { draft: { id: draft.id, owner: draft.owner, rev: draft.rev, createdAt: draft.at, body: JSON.stringify(draft) } })),
       save: async (rev, next) => next.rev === rev + 1 && (await this.tell<boolean>("saveDraft", { id: next.id, rev, body: JSON.stringify(next) })),
-      tried: async (id, answers, at) => void (await this.tell("triedOnDraft", { id, answers: JSON.stringify(answers), at })),
+      tried: (id, answers, at, rev) => this.tell<boolean>("triedOnDraft", lean({ id, answers: JSON.stringify(answers), at, rev })),
       countSince: (owner, since) => this.ask<number>("countDrafts", { owner, since }),
       recent: async (owner, limit) => (await this.ask<string[]>("listDrafts", { owner, limit })).map((body) => JSON.parse(body) as Draft),
       reown: async (from, to) => void (await this.tell("reownDrafts", { from, to })),
       rev: async (id) => (await this.ask<number | null>("draftRev", { id })) ?? undefined,
-      waitForRev: (id, since, ms, signal) =>
-        new Promise<number | undefined>((done) => {
-          const stops: (() => void)[] = [];
+      waitForRev: async (id, since, ms, signal) => {
+        if (signal?.aborted) return since;
+        let stop: (() => void) | undefined;
+        let poll: ReturnType<typeof setTimeout> | undefined;
+        let end: ReturnType<typeof setTimeout> | undefined;
+        let abort: () => void;
+        return new Promise<number | undefined>((done) => {
           let over = false;
           const finish = (rev: number | undefined) => {
             if (over) return;
             over = true;
-            for (const stop of stops) stop();
             done(rev);
           };
+          abort = () => finish(since);
+          signal?.addEventListener("abort", abort, { once: true });
+          end = setTimeout(abort, ms);
           const seen = (rev: unknown) => {
             if (rev === null) finish(undefined);
             else if (typeof rev === "number" && rev !== since) finish(rev);
           };
-          const look = () => void this.ask<number | null>("draftRev", { id }).then(seen, () => {});
+          const look = async () => {
+            try {
+              seen(await this.ask<number | null>("draftRev", { id }));
+            } catch {
+              // A temporary read failure can recover on the next poll.
+            }
+            if (!over) poll = setTimeout(look, stop ? LOOK_EVERY.told : LOOK_EVERY.untold);
+          };
           if (this.convex.onUpdate) {
             try {
-              stops.push(this.convex.onUpdate(fns.draftRev as FunctionReference<"query">, { key: this.key, id }, seen, () => {}));
+              stop = this.convex.onUpdate(fns.draftRev as FunctionReference<"query">, { key: this.key, id }, seen, () => {});
             } catch {
               // No socket: looking directly still answers.
             }
           }
-          look();
-          const every = setInterval(look, this.convex.onUpdate ? LOOK_EVERY.told : LOOK_EVERY.untold);
-          const end = setTimeout(() => finish(since), ms);
-          stops.push(() => clearInterval(every), () => clearTimeout(end));
-          if (signal?.aborted) finish(since);
-          signal?.addEventListener("abort", () => finish(since), { once: true });
-        }),
+          if (!over) void look();
+        }).finally(() => {
+          // The initial subscription callback may have run before onUpdate returned.
+          clearTimeout(poll);
+          clearTimeout(end);
+          signal?.removeEventListener("abort", abort);
+          try { stop?.(); } catch { /* A closed socket cannot change the result. */ }
+        });
+      },
     };
   }
 

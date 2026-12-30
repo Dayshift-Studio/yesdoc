@@ -13,23 +13,30 @@ form.addEventListener("submit", async event => {
   const url = new URL("/business/bookkeeping/activity.json", location.origin);
   url.searchParams.set("month", month);
   const controller = new AbortController();
-  cancel.onclick = () => controller.abort();
+  cancel.onclick = () => { reason = "Export cancelled."; controller.abort(); };
   cancel.hidden = false;
   button.disabled = field.disabled = true;
   status.textContent = "Checking job records…";
   const rows = [];
+  const seen = new Set();
+  let deadline;
   let header;
   let jobs = 0;
   let reason = "Try again from Bookkeeping.";
   try {
     for (;;) {
+      deadline = setTimeout(() => {
+        reason = "The download timed out. Try again from Bookkeeping.";
+        controller.abort();
+      }, 60000);
       const res = await fetch(url, { cache: "no-store", redirect: "error", signal: controller.signal });
       if (res.status === 409) reason = "Some records could not be verified. Contact support.";
       if (res.status === 413) reason = "This export is too large. Download individual job records.";
       if (!res.ok) throw Error();
       const batch = await res.json();
+      clearTimeout(deadline);
       if (batch.month !== month || !batch.header || header && header !== batch.header ||
-          !Array.isArray(batch.rows) || !Number.isSafeInteger(batch.count) ||
+          !Array.isArray(batch.rows) || !Number.isSafeInteger(batch.count) || batch.count < 0 ||
           batch.next !== null && (!batch.count || typeof batch.next !== "string" || !batch.next)) throw Error();
       header = batch.header;
       jobs += batch.count;
@@ -38,6 +45,8 @@ form.addEventListener("submit", async event => {
         rows.push(row);
       }
       if (batch.next === null) break;
+      if (seen.has(batch.next)) throw Error();
+      seen.add(batch.next);
       status.textContent = "Checked " + jobs + " jobs. Gathering older records…";
       url.searchParams.set("after", batch.next);
     }
@@ -51,8 +60,9 @@ form.addEventListener("submit", async event => {
     setTimeout(() => URL.revokeObjectURL(download.href), 30_000);
     status.textContent = rows.length ? "CSV ready for " + month + "." : "No activity for " + month + ". The CSV contains headings only.";
   } catch {
-    status.textContent = "No file downloaded. " + (controller.signal.aborted ? "Export cancelled." : reason);
+    status.textContent = "No file downloaded. " + reason;
   } finally {
+    clearTimeout(deadline);
     cancel.hidden = true;
     cancel.onclick = null;
     button.disabled = field.disabled = false;

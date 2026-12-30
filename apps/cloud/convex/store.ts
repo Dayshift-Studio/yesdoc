@@ -1086,6 +1086,8 @@ export const addDraft = mutation({
   args: { key: v.string(), draft: v.object(draftRow) },
   handler: async (ctx, { key, draft }) => {
     guard(key);
+    if (await ctx.db.query("hostDrafts").withIndex("by_draft", q => q.eq("id", draft.id)).first())
+      throw new Error("This draft already exists.");
     await ctx.db.insert("hostDrafts", draft);
     return null;
   },
@@ -1101,23 +1103,27 @@ export const saveDraft = mutation({
       .withIndex("by_draft", (q) => q.eq("id", id))
       .unique();
     if (!row || row.rev !== rev) return false;
-    await ctx.db.patch(row._id, { rev: rev + 1, body });
+    const next = JSON.parse(body);
+    if (next.owner !== row.owner || next.id !== id || next.rev !== rev + 1) return false;
+    const current = JSON.parse(row.body);
+    const saved = current.answeredAt ? JSON.stringify({ ...next, answers: current.answers, answeredAt: current.answeredAt }) : body;
+    await ctx.db.patch(row._id, { rev: rev + 1, body: saved });
     return true;
   },
 });
 
 /** What the person tried on the live page, kept on the draft without a new revision. */
 export const triedOnDraft = mutation({
-  args: { key: v.string(), id: v.string(), answers: v.string(), at: v.string() },
-  handler: async (ctx, { key, id, answers, at }) => {
+  args: { key: v.string(), id: v.string(), answers: v.string(), at: v.string(), rev: v.optional(v.number()) },
+  handler: async (ctx, { key, id, answers, at, rev }) => {
     guard(key);
     const row = await ctx.db
       .query("hostDrafts")
       .withIndex("by_draft", (q) => q.eq("id", id))
       .unique();
-    if (!row) return null;
+    if (!row || (rev !== undefined && row.rev !== rev)) return false;
     await ctx.db.patch(row._id, { body: JSON.stringify({ ...JSON.parse(row.body), answers: JSON.parse(answers), answeredAt: at }) });
-    return null;
+    return true;
   },
 });
 

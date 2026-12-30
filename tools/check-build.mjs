@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const cloud = new URL("../apps/cloud/", import.meta.url);
 const output = new URL(".vercel/output/", cloud);
 const temporaryKey = execFileSync(process.execPath, ["--no-warnings", fileURLToPath(new URL("make-seal-key.ts", cloud))], {
-  env: { PATH: process.env.PATH },
+  env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP },
   encoding: "utf8",
 });
 process.env = {

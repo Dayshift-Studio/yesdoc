@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { fileSealKey, memoryMailer, pemSealKey, SigningService, SqliteStore } from "@yesdoc/core";
 import { sqliteAccounts, type Account } from "@yesdoc/demo/src/accounts.ts";
 import { createApp } from "@yesdoc/demo/src/app.ts";
+import { recordCopy } from "@yesdoc/demo/src/copy-delivery.ts";
 import { sqliteDocIndex } from "@yesdoc/demo/src/docs.ts";
 import { sampleForSelf } from "@yesdoc/demo/src/home-examples.ts";
 import { joinPilot, PILOT_LIMIT, pilotEntries } from "@yesdoc/demo/src/pilot.ts";
@@ -65,6 +66,9 @@ test("a disk backup restores signed agreements, receipts, account boundaries and
   const signed = await service.sign(docId, {
     code, challengeId, typedName: "Erin McLeod", mark: [[[8, 8], [172, 164], [600, 44]]], agree: true,
   });
+  const delivery = { n: version.n, slot: "s0", sealed: signed.sealed };
+  await recordCopy(source, docId, delivery, "unconfirmed", now);
+  await recordCopy(source, docId, { ...delivery, retry: 1 }, "accepted", now);
   const deposit = await service.payStep(docId, "deposit", { method: "e-transfer" });
   const second = await service.create(sampleForSelf("web", acceptedAt.slice(0, 10))!);
   await docs.add(second.docId, acceptedAt, "office-1");
@@ -167,10 +171,38 @@ test("a disk backup restores signed agreements, receipts, account boundaries and
     }
   });
 
+  const expectFailure = (broken: string) => {
+    const failed = verify(broken);
+    assert.equal(failed.status, 2);
+    assert.equal(failed.stdout, "");
+    assert.match(failed.stderr, /Report unavailable/);
+    assert.doesNotMatch(failed.stderr, /office-|example\.test|Erin|McLeod/);
+    assert.ok(!failed.stderr.includes(docId));
+  };
+  // Append valid chain entries that point to the wrong sealed record.
+  for (const [fault, id, copy] of [
+    ["another agreement", second.docId, delivery],
+    ["another version", docId, { ...delivery, n: version.n + 1 }],
+    ["a receipt", docId, { ...delivery, sealed: deposit.sealed }],
+  ] as const) {
+    await t.test("restore command rejects a signed copy referring to " + fault, async () => {
+      const broken = join(home, fault + ".sqlite");
+      copyFileSync(file, broken);
+      const damage = new SqliteStore(broken);
+      try {
+        await recordCopy(damage, id, copy, "accepted", now);
+      } finally {
+        damage.close();
+      }
+      expectFailure(broken);
+    });
+  }
   for (const [fault, sql, id] of [
     ["missing-version", "DELETE FROM versions WHERE doc_id = ?", docId],
     ["altered-agreement", "UPDATE blobs SET bytes = zeroblob(length(bytes)) WHERE sha256 = ?", signed.sealed],
     ["missing-receipt", "DELETE FROM blobs WHERE sha256 = ?", deposit.sealed],
+    ["broken-delivery chain", "DELETE FROM log WHERE doc_id = ? AND seq = 1", "host:copies:" + docId],
+    ["incorrect-seal version", "UPDATE seals SET n = n + 1 WHERE sha256 = ?", signed.sealed],
   ] as const) {
     await t.test(`restore command detects ${fault.replace("-", " ")}`, () => {
       const broken = join(home, fault + ".sqlite");
@@ -181,12 +213,7 @@ test("a disk backup restores signed agreements, receipts, account boundaries and
       } finally {
         damage.close();
       }
-      const failed = verify(broken);
-      assert.equal(failed.status, 2);
-      assert.equal(failed.stdout, "");
-      assert.match(failed.stderr, /Report unavailable/);
-      assert.doesNotMatch(failed.stderr, /office-|example\.test|Erin|McLeod/);
-      assert.ok(!failed.stderr.includes(docId));
+      expectFailure(broken);
     });
   }
 });

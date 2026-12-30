@@ -122,31 +122,35 @@ if (menu) {
   });
 }
 
-// Guard POST forms against accidental double-submits; restore on Back navigation.
-for (const form of document.querySelectorAll('form[method="post"]')) {
-  form.addEventListener("submit", (event) => {
-    if (event.defaultPrevented) return;
-    const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : form.querySelector("button:not([type=button])");
-    if (!submitter || submitter.disabled || form.hasAttribute("data-brand-tune")) return;
-    // Allow form data for named submit buttons to serialize before disabling.
-    if (submitter.name) {
-      const mirror = document.createElement("input");
-      mirror.type = "hidden";
-      mirror.name = submitter.name;
-      mirror.value = submitter.value;
-      mirror.dataset.submitMirror = "1";
-      form.append(mirror);
-    }
-    submitter.dataset.wasLabel = submitter.textContent;
-    submitter.disabled = true;
-    submitter.setAttribute("aria-busy", "true");
-  });
-}
+// Lock the whole form, including competing actions on another button.
+// Delegating lets async forms prevent navigation first and covers redraws.
+let submitting = new WeakSet();
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (event.defaultPrevented || !form.matches('form[method="post"]') || form.hasAttribute("data-brand-tune")) return;
+  if (submitting.has(form)) return event.preventDefault();
+  submitting.add(form);
+  const submitter = event.submitter;
+  if (!(submitter instanceof HTMLButtonElement) || submitter.disabled) return;
+  // Allow named submit buttons to serialize before disabling.
+  if (submitter.name) {
+    const mirror = document.createElement("input");
+    mirror.type = "hidden";
+    mirror.name = submitter.name;
+    mirror.value = submitter.value;
+    mirror.dataset.submitMirror = "1";
+    form.append(mirror);
+  }
+  submitter.dataset.submitting = "1";
+  submitter.disabled = true;
+  submitter.setAttribute("aria-busy", "true");
+});
 window.addEventListener("pageshow", () => {
-  for (const button of document.querySelectorAll("button[data-was-label]")) {
+  submitting = new WeakSet();
+  for (const button of document.querySelectorAll("button[data-submitting]")) {
     button.disabled = false;
     button.removeAttribute("aria-busy");
-    button.textContent = button.dataset.wasLabel;
+    delete button.dataset.submitting;
   }
   for (const mirror of document.querySelectorAll("input[data-submit-mirror]")) mirror.remove();
 });
@@ -184,14 +188,19 @@ if (waiting) {
   const then = waiting.getAttribute("data-wait-for-link") || "/business";
   const started = Date.now();
   let timer = 0;
+  let checking = false;
   const check = async () => {
+    if (checking) return;
     clearTimeout(timer);
     if (Date.now() - started > 15 * 60_000) return;
+    checking = true;
     try {
-      const response = await fetch("/business/signin/check", { cache: "no-store", credentials: "same-origin" });
+      const response = await fetch("/business/signin/check", { signal: AbortSignal.timeout(10000), cache: "no-store", credentials: "same-origin" });
       if (response.ok && (await response.json()).signedIn) return location.assign(then);
     } catch {
       // Offline for a moment: try again shortly.
+    } finally {
+      checking = false;
     }
     timer = setTimeout(check, document.hidden ? 6000 : 2500);
   };

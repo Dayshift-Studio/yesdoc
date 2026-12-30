@@ -4,7 +4,9 @@ const json = location.pathname.replace(/\/$/, "") + "/agent.json";
 let delay = 8000;
 async function look() {
   try {
-    const got = await (await fetch(json, { cache: "no-store" })).json();
+    const response = await fetch(json, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error();
+    const got = await response.json();
     for (const ask of got.asks ?? []) {
       const el = waiting.get(ask.id);
       if (!el || !ask.answer) continue;

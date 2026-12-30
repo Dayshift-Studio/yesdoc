@@ -1,3 +1,4 @@
+import { answerAt, basisPoints, lineChoices } from "@yesdoc/schema";
 import { fingerprint } from "./canonical.ts";
 
 /** A line on the document. Money is in cents.
@@ -119,19 +120,18 @@ export function linesFor(draft: Draft, picks: Picks = {}) {
   for (const group of Object.keys(picks.choice ?? {}))
     if (!groups.has(group)) throw new PickError(`No choice ${group}`);
 
-  const chosen = new Map<string, string>();
+  const chosen = lineChoices(draft.items, picks.choice);
   for (const [group, items] of groups) {
-    const picked = picks.choice?.[group] ?? items.find((i) => i.on)?.id ?? items[0]!.id;
+    const picked = chosen.get(group);
     if (!items.some((i) => i.id === picked))
       throw new PickError(`${picked} is not a choice in ${group}`);
-    chosen.set(group, picked);
   }
 
   const kept: FrozenLine[] = [];
   const left: { id: string; text: string }[] = [];
   for (const item of draft.items) {
     const kind = item.kind ?? "fixed";
-    const asked = picks.on?.[item.id];
+    const asked = answerAt(picks.on, item.id);
     if (kind === "fixed" && asked === false)
       throw new PickError(`Line ${item.id} cannot be taken off`);
     if (kind === "choice" && asked !== undefined)
@@ -141,7 +141,7 @@ export function linesFor(draft: Draft, picks: Picks = {}) {
       (kind === "optional" && (asked ?? item.on ?? false)) ||
       (kind === "choice" && chosen.get(item.group!) === item.id);
     let qty = item.qty;
-    const askedQty = picks.qty?.[item.id];
+    const askedQty = answerAt(picks.qty, item.id);
     if (askedQty !== undefined) {
       if (!item.qtyRange) throw new PickError(`Line ${item.id} has a set quantity`);
       if (!Number.isInteger(askedQty) || askedQty < item.qtyRange.min || askedQty > item.qtyRange.max)
@@ -150,11 +150,23 @@ export function linesFor(draft: Draft, picks: Picks = {}) {
     }
     if (!Number.isSafeInteger(qty) || qty < 0 || !Number.isSafeInteger(item.unitCents))
       throw new PickError(`Line ${item.id} needs whole numbers`);
+    if (!Number.isSafeInteger(qty * item.unitCents)) throw new PickError(`Line ${item.id} is too large to price in whole cents`);
     if (on)
       kept.push({ id: item.id, text: item.text, qty, unit: item.unit, unitCents: item.unitCents, cents: qty * item.unitCents, ...(item.features?.length ? { features: item.features } : {}) });
     else left.push({ id: item.id, text: item.text });
   }
   return { kept, left };
+}
+
+/** Discounts can cancel large charges. Sum exactly, including intermediate
+ * values that wouldn't fit in a number, before calculating tax. */
+export function lineTotals(kept: readonly FrozenLine[], taxBps: number) {
+  const subtotalCents = Number(kept.reduce((sum, line) => sum + BigInt(line.cents), 0n));
+  const taxCents = basisPoints(subtotalCents, taxBps);
+  const totalCents = subtotalCents + taxCents;
+  if (![subtotalCents, taxCents, totalCents].every(Number.isSafeInteger))
+    throw new PickError("The total is too large to price in whole cents");
+  return { subtotalCents, taxCents, totalCents };
 }
 
 /** Works out the totals and freezes the document as version `n`. The page's
@@ -163,9 +175,7 @@ export function freeze(draft: Draft, picks: Picks, n: number): { frozen: Frozen;
   if (!Number.isSafeInteger(draft.taxBps) || draft.taxBps < 0) throw new PickError("Tax must be whole basis points");
   if (draft.signers.length === 0) throw new PickError("A document needs a signer");
   const { kept, left } = linesFor(draft, picks);
-  const subtotalCents = kept.reduce((sum, line) => sum + line.cents, 0);
-  // Rounded half up to the cent.
-  const taxCents = Math.floor((subtotalCents * draft.taxBps + 5000) / 10000);
+  const { subtotalCents, taxCents, totalCents } = lineTotals(kept, draft.taxBps);
   const frozen: Frozen = {
     draftId: draft.id,
     n,
@@ -181,7 +191,7 @@ export function freeze(draft: Draft, picks: Picks, n: number): { frozen: Frozen;
     taxLabel: draft.taxLabel,
     ...(draft.taxNumber ? { taxNumber: draft.taxNumber } : {}),
     taxCents,
-    totalCents: subtotalCents + taxCents,
+    totalCents,
     currency: draft.currency,
     terms: draft.terms,
     notices: draft.notices ?? [],
@@ -190,9 +200,4 @@ export function freeze(draft: Draft, picks: Picks, n: number): { frozen: Frozen;
   return { frozen, fingerprint: fingerprint(frozen) };
 }
 
-export function money(cents: number, currency = "CAD") {
-  const sign = cents < 0 ? "-" : "";
-  const abs = Math.abs(cents);
-  const whole = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${sign}$${whole}.${String(abs % 100).padStart(2, "0")}${currency === "CAD" || currency === "USD" ? "" : ` ${currency}`}`;
-}
+export { money } from "@yesdoc/schema";

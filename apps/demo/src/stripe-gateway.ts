@@ -193,6 +193,8 @@ export function stripeGateway(key: string, webhookSecret: string, transport?: ty
       sandbox(session);
       if (
         !session.id.startsWith("cs_test_") ||
+        session.status !== "open" ||
+        session.payment_status !== "unpaid" ||
         session.mode !== "payment" ||
         session.metadata?.yesdoc_attempt !== attempt ||
         session.amount_total !== amount ||

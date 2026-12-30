@@ -41,24 +41,14 @@ export interface ClientOptions {
   base?: string;
   /** Another fetch, for tests or a proxy. */
   fetch?: typeof fetch;
+  /** Deadline for one HTTP request, including reading the body. Defaults to 30 seconds. */
+  timeoutMs?: number;
 }
 
 /** Checks a draft the way the server will, with a placeholder id. An empty list means it can be sent. */
 export function checkDraft(draft: unknown): Problem[] {
   if (!draft || typeof draft !== "object" || Array.isArray(draft)) return [{ at: "(document)", problem: "A document is one JSON object." }];
   return check({ yesdoc: 1, id: "draft", ...(draft as object) }).filter((p) => p.at !== "id");
-}
-
-/**
- * The same draft addressed to one person, to try it on themselves: it comes
- * from them and every signer is them. A send like this goes out at once.
- */
-export function toSelf<T extends object>(draft: T, email: string): T {
-  const d = draft as Record<string, unknown>;
-  const from = d.from && typeof d.from === "object" ? (d.from as Record<string, unknown>) : {};
-  const toName = (d.to as { name?: unknown } | undefined)?.name;
-  const signers = Array.isArray(d.signers) && d.signers.length ? (d.signers as Record<string, unknown>[]) : [{ id: "s1", name: typeof toName === "string" ? toName : "You" }];
-  return { ...d, from: { ...from, email }, signers: signers.map((one) => ({ ...one, email })) } as T;
 }
 
 /** A link that opens the draft on the install's try page, where a person adds their email and gets it to sign. For chats that can only write text. */
@@ -72,9 +62,12 @@ export function createClient(options: ClientOptions = {}) {
   const base = trim(options.base ?? DEFAULT_BASE);
   const go = options.fetch ?? globalThis.fetch;
   if (!go) throw new Error("No fetch here. Pass one as options.fetch.");
+  const timeout = options.timeoutMs ?? 30_000;
+  if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)
+    throw new RangeError("timeoutMs must be a positive whole number up to 2147483647.");
 
   async function getJson(url: string): Promise<{ httpStatus: number; body: Record<string, unknown> }> {
-    const res = await go(url, { headers: { accept: "application/json" } });
+    const res = await go(url, { signal: AbortSignal.timeout(timeout), headers: { accept: "application/json" } });
     return { httpStatus: res.status, body: await bodyOf(res) };
   }
 
@@ -89,21 +82,38 @@ export function createClient(options: ClientOptions = {}) {
     async send(draft: Draft): Promise<SendResult> {
       const problems = checkDraft(draft);
       if (problems.length) return { status: "problems", problems };
-      const res = await go(`${base}/api/send`, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ document: { ...draft, yesdoc: draft.yesdoc ?? 1 } }),
-      });
-      const body = await bodyOf(res);
-      if (res.status === 400 && Array.isArray(body.problems)) return { status: "problems", problems: body.problems as Problem[] };
-      if (res.status === 201 || res.status === 202) return body as unknown as SendResult;
+      const payload = JSON.stringify({ document: { ...draft, yesdoc: draft.yesdoc ?? 1 } });
+      let res: Response;
+      let body: Record<string, unknown>;
+      try {
+        res = await go(`${base}/api/send`, {
+          method: "POST",
+          signal: AbortSignal.timeout(timeout),
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: payload,
+        });
+        body = await bodyOf(res);
+      } catch (error) {
+        // A timeout can happen after the agreement has been created.
+        throw new Error(uncertainSend, { cause: error });
+      }
+      if (res.status === 400 && Array.isArray(body.problems) && body.problems.length &&
+          body.problems.every(p => typeof p?.at === "string" && typeof p.problem === "string"))
+        return { status: "problems", problems: body.problems as Problem[] };
+      if ((res.status === 201 && sent(body) && body.mailed !== null &&
+           (body.statusUrl === undefined || nonempty(body.statusUrl)) &&
+           (body.sentTo === undefined || nonempty(body.sentTo)) &&
+           (body.say === undefined || typeof body.say === "string")) ||
+          (res.status === 202 && waiting(body) && nonempty(body.statusUrl)))
+        return body as unknown as SendResult;
+      if (res.ok || res.status >= 500) throw new Error(uncertainSend);
       return { status: "refused", httpStatus: res.status, error: String(body.error ?? `The install answered ${res.status}.`) };
     },
 
     /** Where a send stands, from the `statusUrl` that `send` gave back. */
     async status(statusUrl: string): Promise<SendStatus> {
       const { httpStatus, body } = await getJson(statusUrl);
-      if (!(httpStatus === 200 && (body.status === "sent" || body.status === "awaiting_sender")) && !(httpStatus === 404 && body.status === "gone")) {
+      if (!(httpStatus === 200 && (sent(body) || waiting(body))) && !(httpStatus === 404 && body.status === "gone" && nonempty(body.error))) {
         throw new Error(String(body.error ?? `Could not read this send's status (HTTP ${httpStatus}).`));
       }
       return body as unknown as SendStatus;
@@ -111,22 +121,31 @@ export function createClient(options: ClientOptions = {}) {
 
     /** A sent document as data: its parts, status, history and what changed. Takes the page link or the document id. */
     async read(linkOrId: string): Promise<Record<string, unknown>> {
-      const page = linkOrId.includes("/") ? linkOrId.replace(/\/doc\.json$/, "").replace(/\/+$/, "") : `${base}/d/${linkOrId}`;
+      // A copied invitation may include a signer hint or a signing anchor.
+      // Neither belongs in the data path or in a subsequent request.
+      const address = linkOrId.trim().split(/[?#]/, 1)[0]!.replace(/\/+$/, "").replace(/\/doc\.json$/, "");
+      if (!address) throw new Error("Give an agreement link or document id.");
+      const page = address.startsWith("/d/") ? base + address : address.includes("/") ? address : `${base}/d/${address}`;
       const { httpStatus, body } = await getJson(`${page}/doc.json`);
-      if (httpStatus !== 200) throw new Error(String(body.error ?? `No document there (${httpStatus}).`));
+      if (httpStatus !== 200 || body.error !== undefined) throw new Error(String(body.error ?? `No document there (${httpStatus}).`));
       return body;
     },
 
     /** The example agreements to start from. */
     async examples(): Promise<{ slug: string; title: string; about: string; document: string }[]> {
-      const { body } = await getJson(`${base}/examples.json`);
-      return (body.examples as { slug: string; title: string; about: string; document: string }[]) ?? [];
+      const { body, httpStatus } = await getJson(`${base}/examples.json`);
+      if (httpStatus !== 200 || !Array.isArray(body.examples) ||
+          !body.examples.every(e => nonempty(e?.slug) && nonempty(e.title) && typeof e.about === "string" && nonempty(e.document)))
+        throw new Error(String(body.error ?? `Could not read examples (HTTP ${httpStatus}).`));
+      return body.examples as { slug: string; title: string; about: string; document: string }[];
     },
 
     /** One example agreement, ready to change and send. */
     async example(slug: string): Promise<Draft> {
       const { httpStatus, body } = await getJson(`${base}/examples/${encodeURIComponent(slug)}.json`);
-      if (httpStatus !== 200) throw new Error(`There is no example called "${slug}".`);
+      if (httpStatus === 404) throw new Error(`There is no example called "${slug}".`);
+      if (httpStatus !== 200 || checkDraft(body).length)
+        throw new Error(String(body.error ?? `Could not read the example (HTTP ${httpStatus}).`));
       return body as unknown as Draft;
     },
 
@@ -140,12 +159,21 @@ function trim(base: string) {
   return base.replace(/\/+$/, "");
 }
 
+const uncertainSend = "Could not confirm the send. Check your agreements and inbox before trying again.";
+const nonempty = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+const sent = (body: Record<string, unknown>) => body.status === "sent" && nonempty(body.page) &&
+  nonempty(body.data) && (body.mailed == null || typeof body.mailed === "boolean");
+const waiting = (body: Record<string, unknown>) => body.status === "awaiting_sender" &&
+  nonempty(body.confirmSentTo) && nonempty(body.expiresAt);
+
 async function bodyOf(res: Response): Promise<Record<string, unknown>> {
   const text = await res.text();
   try {
     const parsed = JSON.parse(text);
-    return parsed && typeof parsed === "object" ? parsed : { error: text };
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
   } catch {
-    return { error: text.slice(0, 300) || `The install answered ${res.status}.` };
+    // An intermediary can return HTML, even with a success status.
   }
+  if (res.ok) throw new Error(`The install returned an invalid JSON response (HTTP ${res.status}).`);
+  return { error: `The install answered ${res.status}.` };
 }

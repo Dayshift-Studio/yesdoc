@@ -100,6 +100,17 @@ test("a contractor saves tax settings, downloads monthly and job records and edi
   await page.getByText("Details saved.", { exact: true }).waitFor();
   await inspect("bookkeeping");
   assert.equal(await input("month").inputValue(), "2026-12");
+  const activity = "**/business/bookkeeping/activity.json?*";
+  let pages = 0;
+  await page.route(activity, (route: any) => {
+    pages++;
+    return route.fulfill({ json: { month: "2026-12", header: "Jobs", count: 1, rows: [], next: "stuck" } });
+  });
+  await button("Download CSV").click();
+  await page.getByText(/No file downloaded/).waitFor();
+  assert.equal(pages, 2);
+  assert.ok(await input("month").isEnabled());
+  await page.unroute(activity);
   const [csvDownload] = await Promise.all([page.waitForEvent("download"), button("Download CSV").click()]);
   assert.equal(csvDownload.suggestedFilename(), "yesdoc-2026-12.csv");
   const csv = readFileSync(await csvDownload.path(), "utf8");

@@ -37,10 +37,11 @@ export type Draft = {
 export interface Drafts {
   get(id: string): Promise<Draft | undefined>;
   add(draft: Draft): Promise<void>;
-  /** Saves `next` only if the draft is still at `rev` (and `next.rev` is `rev + 1`): false when someone else moved it first. */
+  /** Saves editorial changes at the reviewed revision and owner. A concurrent
+   * try on the live page keeps its own answers and timestamp. */
   save(rev: number, next: Draft): Promise<boolean>;
-  /** Keeps what the person tried on the page, without a new revision. */
-  tried(id: string, answers: Answers, at: string): Promise<void>;
+  /** Keeps what the person tried without a new revision, while that page is current. */
+  tried(id: string, answers: Answers, at: string, rev?: number): Promise<boolean>;
   /** How many one business has made since a time, to cap a runaway assistant. */
   countSince(owner: string, since: string): Promise<number>;
   /** Newest drafts for one business, so an unfinished draft can be picked back up from /business. */
@@ -75,16 +76,21 @@ export function memoryDrafts(): Drafts {
   const all = new Map<string, Draft>();
   return {
     get: async (id) => (all.has(id) ? structuredClone(all.get(id)!) : undefined),
-    add: async (draft) => void all.set(draft.id, structuredClone(draft)),
+    async add(draft) {
+      if (all.has(draft.id)) throw new Error("This draft already exists.");
+      all.set(draft.id, structuredClone(draft));
+    },
     async save(rev, next) {
       const now = all.get(next.id);
-      if (!now || now.rev !== rev || next.rev !== rev + 1) return false;
-      all.set(next.id, structuredClone(next));
+      if (!now || now.owner !== next.owner || now.rev !== rev || next.rev !== rev + 1) return false;
+      all.set(next.id, structuredClone(now.answeredAt ? { ...next, answers: now.answers, answeredAt: now.answeredAt } : next));
       return true;
     },
-    async tried(id, answers, at) {
+    async tried(id, answers, at, rev) {
       const now = all.get(id);
-      if (now) all.set(id, { ...now, answers: structuredClone(answers), answeredAt: at });
+      if (!now || (rev !== undefined && rev !== now.rev)) return false;
+      all.set(id, { ...now, answers: structuredClone(answers), answeredAt: at });
+      return true;
     },
     countSince: async (owner, since) => [...all.values()].filter((draft) => draft.owner === owner && draft.at >= since).length,
     recent: async (owner, limit) =>
@@ -110,11 +116,15 @@ export function sqliteDrafts(db: DatabaseSync): Drafts {
     },
     async save(rev, next) {
       if (next.rev !== rev + 1) return false;
-      return db.prepare("UPDATE host_drafts SET rev = ?, body = ? WHERE id = ? AND rev = ?").run(next.rev, JSON.stringify(next), next.id, rev).changes > 0;
+      const body = JSON.stringify(next);
+      return db.prepare(`UPDATE host_drafts SET rev = ?, body =
+        CASE WHEN json_extract(body, '$.answeredAt') IS NULL THEN ?
+        ELSE json_set(?, '$.answers', json_extract(body, '$.answers'), '$.answeredAt', json_extract(body, '$.answeredAt')) END
+        WHERE id = ? AND rev = ? AND owner = ?`).run(next.rev, body, body, next.id, rev, next.owner).changes > 0;
     },
-    async tried(id, answers, at) {
-      const now = read(db.prepare("SELECT body FROM host_drafts WHERE id = ?").get(id));
-      if (now) db.prepare("UPDATE host_drafts SET body = ? WHERE id = ? AND rev = ?").run(JSON.stringify({ ...now, answers, answeredAt: at }), id, now.rev);
+    async tried(id, answers, at, rev) {
+      return db.prepare(`UPDATE host_drafts SET body = json_set(body, '$.answers', json(?), '$.answeredAt', ?)
+        WHERE id = ? AND rev = COALESCE(?, rev)`).run(JSON.stringify(answers), at, id, rev ?? null).changes > 0;
     },
     countSince: async (owner, since) => Number((db.prepare("SELECT COUNT(*) AS n FROM host_drafts WHERE owner = ? AND created_at >= ?").get(owner, since) as { n: number }).n),
     recent: async (owner, limit) =>

@@ -155,9 +155,11 @@ export function factsOf(text: string): Facts {
   /** Times said that a part can't hold exactly (a refund cutoff of "36 hours"): left open, and said so. */
   const exact: string[] = [];
   const money = (raw: string) => {
-    const k = /k$/i.test(raw);
-    const v = Number(raw.replace(/[$,k\s]/gi, ""));
-    return Number.isFinite(v) ? Math.round(v * (k ? 1000 : 1) * 100) : undefined;
+    const match = /^(?:\$\s?)?(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?(k)?$/i.exec(raw);
+    if (!match) return;
+    const digits = match[1]!.replace(/,/g, "") + (match[2] ?? "").padEnd(2, "0");
+    const cents = Number(digits) * (match[3] ? 1000 : 1);
+    return Number.isSafeInteger(cents) ? cents : undefined;
   };
   const take = (family: string, match: RegExpExecArray | RegExpMatchArray | null) => {
     if (match && !from[family]) from[family] = match[0].trim();
@@ -167,13 +169,16 @@ export function factsOf(text: string): Facts {
   // Packages: how many, and their prices.
   const count = take("price", /\b(two|three|four|five|six|[2-6])\s+(?:\w+\s+)?(?:packages|tiers|options|levels|plans)\b/i.exec(t));
   if (count) values.count = n(count[1]!);
-  const range = /from\s+(\$?\d[\d,]*(?:\.\d\d)?k?)\s+(?:to|-|up to)\s+(\$?\d[\d,]*(?:\.\d\d)?k?)/i.exec(t);
+  // Capture the entire number first. An invalid group or an extra decimal
+  // digit must not let a shorter, different price slip into the agreement.
+  const number = String.raw`\d+(?:,\d+)*(?:\.\d+)?k?\b(?![.,]\d)`;
+  const AMOUNT = String.raw`((?:\$\s?|(?<!\d[.,])\b)${number})`;
+  const range = new RegExp(String.raw`from\s+${AMOUNT}\s+(?:to|-|up to)\s+${AMOUNT}`, "i").exec(t);
   // A rate: "$25 a walk", "$120/hour", "$900 a month".
-  const rateSaid = /(\$\s?\d[\d,]*(?:\.\d\d)?)\s*(?:a|an|per|\/)\s*(hour|hr|day|week|month|walk|visit|session|lesson|class|guest|person|head|room|item)\b/i.exec(t);
+  const rateSaid = new RegExp(String.raw`(\$\s?${number})\s*(?:a|an|per|/)\s*(hour|hr|day|week|month|walk|visit|session|lesson|class|guest|person|head|room|item)\b`, "i").exec(t);
   // A rate for changes ("changes at $95/hr") is not the price of the work.
   const rate = rateSaid && !/chang\w*[^.;]{0,40}$/i.test(t.slice(0, rateSaid.index)) ? rateSaid : null;
   // An extra with its own price ("copywriting is an extra 600", "album for $450 extra"): that amount is not a package's.
-  const AMOUNT = String.raw`(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d[\d,]*(?:\.\d\d)?k?)`;
   const extraPriced =
     new RegExp(String.raw`\b([A-Za-z][A-Za-z-]{2,20})\s+(?:is|as|for)\s+an?\s+(?:optional\s+)?(?:extra|add-?on|upgrade)\s+(?:of\s+|for\s+|at\s+)?${AMOUNT}`, "i").exec(t) ??
     new RegExp(String.raw`\b([A-Za-z][A-Za-z-]{2,20})\s+(?:for|at|is)\s+(?:an?\s+)?${AMOUNT}\s+(?:extra|more|on top|as an?\s+(?:extra|add-?on|upgrade))\b`, "i").exec(t) ??
@@ -211,15 +216,13 @@ export function factsOf(text: string): Facts {
     /^\s*(?:[a-z-]+\s+){0,2}(?:fee|charge|penalty)\b/i.test(t.slice(m.index! + m[0].length));
   const notExtra = (m: RegExpMatchArray) => !extraAts.has(m.index!) && !isFee(m);
   // Every other amount, in order: a $ sign, or a number of 3+ digits not tied to %, days, hours or a year.
-  const amounts = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
+  const pricedAt = [...t.matchAll(new RegExp(String.raw`${AMOUNT}(?!\s*(?:%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))`, "gi"))]
+    .filter(m => /^\$|^\d{3}|,|k$/i.test(m[1]!))
     .filter((m) => !rateSaid || m.index !== rateSaid.index)
     .filter(notExtra)
-    .filter((m) => !isYear(m[1]!))
-    .map((m) => money(m[1]!))
-    .filter((cents): cents is number => cents !== undefined && cents >= 1000);
+    .filter(m => !isYear(m[1]!) && (money(m[1]!) ?? 0) >= 1000);
+  const amounts = pricedAt.map(m => money(m[1]!)!);
   // What each price is for: "2500 for 6 hours, 4000 for full day, 6000 with a second shooter", or "basic at $900".
-  const pricedAt = [...t.matchAll(/(\$\s?\d[\d,]*(?:\.\d\d)?k?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}k?\b|\b\d{2,3}k\b)(?!\s*(%|percent|days?|weeks?|months?|years?|hours?|hrs?|sq|ft|m2|walks?|visits?|sessions?))/gi)]
-    .filter((m) => (money(m[1]!) ?? 0) >= 1000 && !isYear(m[1]!) && (!rateSaid || m.index !== rateSaid.index) && notExtra(m));
   const names = pricedAt.map((m) => {
     const after = /^\s*(?:for|with|gets?|includes?|buys?)\s+([^,.;$]{2,40})/i.exec(t.slice(m.index! + m[0].length));
     const before = /(?:^|[,.;:]\s*|\band\s+)([A-Za-z][^,.;:$]{1,30}?)\s*(?:for|at|is|costs?|:|-|–|=)\s*$/i.exec(t.slice(Math.max(0, m.index! - 40), m.index));
@@ -350,7 +353,7 @@ export function factsOf(text: string): Facts {
   // Risk, changes, conditions, what the client provides, an extra.
   const warranty = take("risk", /\b(\d{1,2}|one|two|three|five|a)[- ](years?|months?)\s+(?:\w+\s+)?(?:warranty|guarantee)/i.exec(t));
   if (warranty) values.warrantyMonths = n(warranty[1]!) * (/year/i.test(warranty[2]!) ? 12 : 1);
-  const changeRate = take("changes", /chang\w*[^.;]{0,40}?(\$\s?\d[\d,]*)\s*(?:an|per|\/)\s*h(?:ou)?r/i.exec(t));
+  const changeRate = take("changes", new RegExp(String.raw`chang\w*[^.;]{0,40}?(\$\s?${number})\s*(?:an|per|/)\s*h(?:ou)?r`, "i").exec(t));
   if (changeRate) values.changeRate = money(changeRate[1]!);
   const conditions = take("conditions", /(?:financing|inspection|approval|conditional)[^.;]{0,60}?(\d{1,3})\s*days/i.exec(t));
   if (conditions) values.conditionDays = Number(conditions[1]);

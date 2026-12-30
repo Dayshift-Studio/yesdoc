@@ -24,7 +24,9 @@ export function readAnswer(raw: unknown): Answer | undefined {
   const choice = [one.choice, one.value, one.answer].find((value): value is string => typeof value === "string");
   if (!choice) return undefined;
   const each = [one.probabilities, one.choices].find((value): value is Record<string, unknown> => Boolean(value) && typeof value === "object");
-  const probability = [each?.[choice], one.probability, one.confidence].find((value): value is number => typeof value === "number");
+  const probability = [each && Object.hasOwn(each, choice) ? each[choice] : undefined, one.probability, one.confidence].find(value => value !== undefined);
+  if (probability !== undefined && (typeof probability !== "number" || !Number.isFinite(probability) || probability < 0 || probability > 1))
+    return undefined;
   // No probability given: the choice is taken as made.
   return { choice, probability: probability ?? 1 };
 }

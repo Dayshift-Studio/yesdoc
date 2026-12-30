@@ -21,8 +21,8 @@ const wait = document.querySelector("[data-connect-wait]");
 if (wait) {
   const look = async () => {
     try {
-      const got = await (await fetch("/connect/status.json", { cache: "no-store" })).json();
-      if (got.connected) return location.reload();
+      const response = await fetch("/connect/status.json", { cache: "no-store", signal: AbortSignal.timeout(10000) });
+      if (response.ok && (await response.json()).connected === true) return location.reload();
     } catch {}
     setTimeout(look, 4000);
   };

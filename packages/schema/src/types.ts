@@ -171,6 +171,9 @@ export type Form = {
   pdf: string;
   /** The file's name, for people. */
   name?: string;
+  /** Use the bottom left of the displayed page after PDF rotation for
+   * places and fills. Older layouts use the unrotated page. */
+  coordinates?: "display";
   places: Place[];
   /** Optional text or checkmarks filled onto the form by the sender before sending. */
   fills?: FormFill[];

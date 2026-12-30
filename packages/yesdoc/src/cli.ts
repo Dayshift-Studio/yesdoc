@@ -15,7 +15,7 @@ const HELP = `yesdoc: agreements people answer and sign, as one link.
   yesdoc status <statusUrl>        Where a send stands.
   yesdoc read <link or id>         A sent document as data: parts, status, history.
   yesdoc examples                  The example agreements.
-  yesdoc example <slug> [file]     Save one to start from (prints it with no file).
+  yesdoc example <slug> [file]     Save to a new file, or print the example without a file.
   yesdoc try <file>                A link to open in a browser that sends it to whoever opens it.
   yesdoc skill [dir]               Save the Agent Skill (default .claude/skills/yesdoc/SKILL.md).
   yesdoc schema                    Print the schema's address.
@@ -26,18 +26,30 @@ const HELP = `yesdoc: agreements people answer and sign, as one link.
 Docs for agents: ${DEFAULT_BASE}/llms.txt`;
 
 export async function main(argv: string[], io = { out: (s: string) => console.log(s), err: (s: string) => console.error(s), stdin: () => readFileSync(0, "utf8") }): Promise<number> {
-  const flags = new Map<string, string | true>();
+  // Parse the entire invocation before reading a document or contacting an
+  // install. A typo in a private trial or a request for help must never send.
+  const usage = (message: string) => { io.err(message); return 2; };
+  const flags = new Map<string, string>();
   const args: string[] = [];
+  let json = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a === "--json" || a === "-h" || a === "--help") flags.set(a, true);
-    else if (a === "--base" || a === "--to-me") flags.set(a, argv[++i] ?? "");
-    else args.push(a);
+    if (a === "--") { args.push(...argv.slice(i + 1)); break; }
+    if (a === "-h" || a === "--help") { io.out(HELP); return 0; }
+    if (a === "--json") { json = true; continue; }
+    if (a === "-" || !a.startsWith("-")) { args.push(a); continue; }
+    const [name] = a.split("=", 1);
+    if (name !== "--base" && name !== "--to-me") return usage("Unknown option. See yesdoc help.");
+    if (flags.has(name)) return usage(`Give ${name} only once.`);
+    const value = (a.includes("=") ? a.slice(name.length + 1) : argv[++i])?.trim();
+    if (!value || value.startsWith("--") || value === "-h") return usage(`${name} needs a value.`);
+    flags.set(name, value);
   }
-  const json = flags.has("--json");
-  const base = String(flags.get("--base") || process.env.YESDOC_URL || DEFAULT_BASE);
-  const client = createClient({ base });
   const [command, first, second] = args;
+  if (flags.has("--to-me") && command !== "send") return usage("--to-me only applies to send.");
+  const maxArgs = command === "example" ? 3 : ["help", "schema", "examples"].includes(command ?? "") ? 1 : 2;
+  if (args.length > maxArgs) return usage("Too many arguments. See yesdoc help.");
+  const base = flags.get("--base") ?? (process.env.YESDOC_URL?.trim() || DEFAULT_BASE);
 
   const readDraft = (file: string | undefined): Draft => {
     if (!file) throw new Usage("Give the document's file, or - for standard input.");
@@ -56,6 +68,7 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
   };
 
   try {
+    const client = createClient({ base });
     switch (command) {
       case undefined:
       case "help":
@@ -119,9 +132,10 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
 
       case "example": {
         if (!first) throw new Usage("Give the example's slug. yesdoc examples lists them.");
+        if (second && existsSync(second)) throw new Usage(`${second} is already there. Choose a new file for the example.`);
         const doc = JSON.stringify(await client.example(first), null, 2);
         if (second) {
-          writeFileSync(second, doc + "\n");
+          writeFileSync(second, doc + "\n", { flag: "wx" });
           io.out(`Saved ${second}. Change it, then: yesdoc check ${second}`);
         } else io.out(doc);
         return 0;
@@ -137,7 +151,7 @@ export async function main(argv: string[], io = { out: (s: string) => console.lo
         const target = join(dir, "SKILL.md");
         if (existsSync(target)) throw new Usage(`${target} is already there. Remove it first to replace it.`);
         mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, skillText());
+        writeFileSync(target, skillText(), { flag: "wx" });
         io.out(`Saved ${target}.`);
         return 0;
       }

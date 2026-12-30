@@ -19,6 +19,10 @@ if (start) {
   let rev = Number(start.dataset.rev);
   let busy = false;
   let wanted = false;
+  let edits = 0;
+  document.addEventListener("input", event => {
+    if (event.target.closest("form[data-live]")) edits++;
+  });
   document.documentElement.classList.add("drafting");
 
   const picks = () => {
@@ -38,18 +42,28 @@ if (start) {
     if (busy) return void (wanted = true);
     busy = true;
     try {
+      const before = edits;
       const query = picks();
       // Inside YesDoc's own chat the page is drawn without its chrome; keep it that way.
       if (new URLSearchParams(location.search).get("framed") === "1") query.set("framed", "1");
-      const response = await fetch(`/live/${id}?${query}`, { headers: { Accept: "text/html" }, cache: "no-store" });
-      if (!response.ok) return;
+      const response = await fetch(`/live/${id}?${query}`, { headers: { Accept: "text/html" }, cache: "no-store", signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error("Draft unavailable");
       const next = new DOMParser().parseFromString(await response.text(), "text/html");
       const paper = next.querySelector("article.paper");
       const here = document.querySelector("article.paper");
-      if (!paper || !here) return location.reload();
+      if (!paper || !here || !paper.querySelector("[data-draft]")) throw new Error("Missing draft");
+      // A delayed response must not replace a newer choice or text edit.
+      if (before !== edits || wanted) {
+        wanted = true;
+        return;
+      }
       // Keep the field being typed in, if it is still there.
       const focused = document.activeElement && document.activeElement.name;
       const swap = () => {
+        if (before !== edits || wanted) {
+          wanted = true;
+          return;
+        }
         here.replaceWith(paper);
         if (edited) homes(paper);
       };
@@ -58,6 +72,7 @@ if (start) {
         homes(here);
         await document.startViewTransition(swap).finished.catch(() => {});
       } else swap();
+      if (!paper.isConnected) return;
       for (const el of paper.querySelectorAll("[data-part]")) el.style.viewTransitionName = "";
       sketch.reset();
       rev = Number(at()?.dataset.rev ?? rev);
@@ -69,6 +84,9 @@ if (start) {
         const first = paper.querySelector("em.changed");
         first?.closest("li, fieldset, .ask, .schedule, .part-text, h2, p")?.scrollIntoView({ block: "center", behavior: "smooth" });
       } else paper.querySelectorAll("em.changed").forEach((mark) => mark.classList.add("seen"));
+    } catch {
+      document.querySelector("[data-update-error]")?.removeAttribute("hidden");
+      document.querySelector("[data-update]")?.closest("p")?.removeAttribute("hidden");
     } finally {
       busy = false;
       if (wanted) {
@@ -83,7 +101,7 @@ if (start) {
   async function tick() {
     let waited = false;
     try {
-      const response = await fetch(`/live/${id}/rev?since=${rev}`, { cache: "no-store" });
+      const response = await fetch(`/live/${id}/rev?since=${rev}`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
       if (response.ok) {
         const got = await response.json();
         const before = rev;
@@ -99,11 +117,49 @@ if (start) {
   setTimeout(tick, 300);
 
   document.querySelector("[data-update]")?.closest("p")?.setAttribute("hidden", "");
-  // The person tries a choice: keep it for the assistant, then redraw with it.
+  // Keep at most one write in flight. If the person keeps editing, send
+  // just their latest choices after it completes.
+  let saving = false;
+  let pending;
+  const sync = document.createElement("p");
+  sync.className = "notice error";
+  sync.setAttribute("role", "alert");
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "quiet";
+  retry.textContent = "Save choices";
+  retry.addEventListener("click", remember);
+  async function remember() {
+    pending = picks();
+    if (saving) return;
+    saving = true;
+    retry.disabled = true;
+    try {
+      while (pending) {
+        const body = pending;
+        pending = undefined;
+        try {
+          const response = await fetch(`/live/${id}/tried`, {
+            method: "POST", body, signal: AbortSignal.timeout(15000), redirect: "error",
+          });
+          if (response.status !== 204) throw new Error();
+          sync.remove();
+        } catch {
+          if (pending) continue;
+          sync.replaceChildren("Your assistant may not see these choices yet. Check the draft before saving again. ", retry);
+          document.querySelector("article.paper")?.before(sync);
+        }
+      }
+    } finally {
+      saving = false;
+      retry.disabled = false;
+    }
+  }
+
   document.addEventListener("change", (event) => {
     const form = event.target instanceof Element && event.target.closest("form[data-live]");
     if (!form) return;
-    fetch(`/live/${id}/tried`, { method: "POST", body: picks() }).catch(() => {});
+    remember();
     redraw(false);
   });
   document.addEventListener("submit", (event) => {
@@ -145,7 +201,12 @@ function sketcher() {
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const money = (cents) => (cents ? new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(cents / 100) : "");
+  const money = (cents) => {
+    if (!Number.isSafeInteger(cents)) return "";
+    const abs = Math.abs(cents);
+    const decimal = (cents < 0 ? "-" : "") + Math.floor(abs / 100) + "." + String(abs % 100).padStart(2, "0");
+    return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", minimumFractionDigits: abs % 100 ? 2 : 0 }).format(decimal);
+  };
   /** Changes words in place with a soft tint, never a jump. */
   const put = (node, text) => {
     if (node.textContent === text) return;
@@ -223,7 +284,8 @@ function sketcher() {
         put(card.querySelector(".sk-name"), offer.text);
         const price = card.querySelector(".sk-price");
         const per = offer.per ? ` / ${offer.per}` : "";
-        put(price, offer.cents === 0 ? "Included" : money(offer.cents) ? money(offer.cents) + per : "Price to set");
+        const amount = money(offer.cents);
+        put(price, offer.cents === 0 ? "Included" : amount ? amount + per : "Price to set");
         open(price, offer.cents === undefined);
       });
       box.classList.toggle("one", offers.length === 1);

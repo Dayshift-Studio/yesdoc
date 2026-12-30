@@ -8,10 +8,10 @@
 // mark, initials, name or the date are drawn at their places on a copy of
 // the original pages: `stampForm`. Nothing else on the pages is touched.
 
-import { LineCapStyle, PDFDocument, rgb, StandardFontEmbedder, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
-import type { FormFill } from "@yesdoc/schema";
+import { concatTransformationMatrix, LineCapStyle, PDFDict, PDFDocument, PDFName, PDFWidgetAnnotation, popGraphicsState, pushGraphicsState, rgb, StandardFontEmbedder, StandardFonts, translate, type PDFFont, type PDFPage } from "pdf-lib";
+import type { Form, FormFill } from "@yesdoc/schema";
 
-import { colour, drawSmoothMark, type Mark } from "./pdf.ts";
+import { colour, drawSmoothMark, pdfFontText, type Mark } from "./pdf.ts";
 
 export type { FormFill };
 
@@ -58,7 +58,51 @@ export type Spot = {
   sure?: number;
 };
 
-export type FormPage = { page: number; width: number; height: number; text: string };
+export type FormPage = { page: number; width: number; height: number; text: string; rotation?: number };
+
+type Layout = Pick<Form, "coordinates">;
+type Bounds = Pick<FormPage, "width" | "height" | "rotation">;
+
+/** PDF /Rotate is clockwise. A place refers to the whole rectangle, so the
+ * far edge of its old box can become the lower left of its displayed box. */
+export function displayBox<T extends Pick<Place, "x" | "y" | "w" | "h">>(box: T, page: Bounds): T {
+  const { x, y, w, h } = box;
+  switch (page.rotation) {
+    case 90: return { ...box, x: y, y: page.width - x - w, w: h, h: w };
+    case 180: return { ...box, x: page.width - x - w, y: page.height - y - h };
+    case 270: return { ...box, x: page.height - y - h, y: x, w: h, h: w };
+    default: return box;
+  }
+}
+
+export function displaySize({ width, height, rotation }: Bounds) {
+  return rotation === 90 || rotation === 270 ? { width: height, height: width } : { width, height };
+}
+
+function bounds(page: PDFPage, layout: Layout) {
+  const rotation = layout.coordinates === "display" ? (page.getRotation().angle % 360 + 360) % 360 : 0;
+  return { ...page.getCropBox(), rotation };
+}
+
+export function formPageSize(page: PDFPage, layout: Layout) {
+  return displaySize(bounds(page, layout));
+}
+
+// Apply the inverse display transform only to the new drawing commands.
+// This keeps the original PDF, page rotation, crop and earlier stamps intact.
+function beginDrawing(pages: PDFPage[], layout: Layout) {
+  const rotated: PDFPage[] = [];
+  if (layout.coordinates === "display") for (const page of pages) {
+    const { x, y, width, height, rotation } = bounds(page, layout);
+    if (!rotation) continue;
+    const matrix = rotation === 90 ? concatTransformationMatrix(0, 1, -1, 0, width, 0)
+      : rotation === 180 ? concatTransformationMatrix(-1, 0, 0, -1, width, height)
+      : concatTransformationMatrix(0, -1, 1, 0, 0, height);
+    page.pushOperators(pushGraphicsState(), translate(x, y), matrix, translate(-x, -y));
+    rotated.push(page);
+  }
+  return () => { for (const page of rotated) page.pushOperators(popGraphicsState()); };
+}
 
 export type ReadForm = { pages: FormPage[]; spots: Spot[]; /** What said which lines are places: our own reading of the labels, or a decision model. */ decidedBy: "rules" | "model" };
 
@@ -148,8 +192,9 @@ export async function readForm(bytes: Uint8Array, options: { decide?: Decide } =
       // Fillable fields first: a form made to be signed says exactly where, by name or by the words printed beside it.
       const { rules, boxes } = drawnShapes(lib, await page.getOperatorList(), x0, y0);
       rules.push(...underscores(items));
-      const fields = fieldSpots(n, await page.getAnnotations({ intent: "display" }), x0, y0, items, rules);
-      const drawn = [...spotsOn(n, rules, items, width), ...boxSpots(n, boxes, items)].filter((spot) => !fields.some((field) => overlap(field, spot)));
+      const { fields, widgets } = fieldSpots(n, await page.getAnnotations({ intent: "display" }), x0, y0, items, rules);
+      // A printed line beneath a completed or locked widget isn't a second blank field.
+      const drawn = [...spotsOn(n, rules, items, width), ...boxSpots(n, boxes, items)].filter((spot) => !widgets.some((field) => overlap(field, spot)));
       const text = lines.map((line) => line.text).join("\n");
       let candidates = [...fields, ...drawn];
       if (options.decide && model) {
@@ -165,7 +210,7 @@ export async function readForm(bytes: Uint8Array, options: { decide?: Decide } =
       // Initials on every page are usual on contracts. Where the page has no place for them, suggest the bottom right.
       if (!found.some((spot) => spot.kind === "initials"))
         spots.push({ id: `p${n}-initials`, page: n, kind: "initials", label: "Bottom right of the page (suggested, nothing printed there)", x: round(width - 150), y: 30, w: 110, h: 22, suggested: true });
-      pages.push({ page: n, width: round(width), height: round(height), text });
+      pages.push({ page: n, width: round(width), height: round(height), text, ...(page.rotate ? { rotation: page.rotate } : {}) });
       page.cleanup();
     }
     // A model that failed part way: read every page by the rules, so one form is not read two ways.
@@ -201,7 +246,8 @@ async function decided(decide: Decide, page: number, text: string, candidates: C
     const answers = await decide({ state: `Page ${page} of a form sent for signing. Its text:\n\n${text.slice(0, 12000)}`, questions });
     batch.forEach((one, at) => {
       const answer = answers[`q${from + at}`];
-      if (!answer || !(answer.choice in OPTIONS)) return;
+      if (!answer || typeof answer.choice !== "string" || !Object.hasOwn(OPTIONS, answer.choice) ||
+          !Number.isFinite(answer.probability) || answer.probability < 0 || answer.probability > 1) return;
       // A line with no words by it is a divider or a blank to fill: the model has nothing to go on, so it is not asked to make one a place.
       if (!one.kind && !one.words.length) return;
       // Where our rules read the label, they are right about which kind it is (the eval holds them to that): the
@@ -229,7 +275,9 @@ function fieldKind(type: string | undefined, words: string): PlaceKind | undefin
   if (type === "Sig") return "signature";
   if (type !== "Tx") return undefined;
   const spaced = words.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.\d]+/g, " ").replace(/\s+/g, " ").trim();
-  if (/initial|\binit\b|\bini\b/i.test(spaced)) return "initials";
+  if (initialsLabel(spaced) || /\binit\b|\bini\b/i.test(spaced)) return "initials";
+  const french = frenchLabel(spaced.toLowerCase());
+  if (french && french !== "signature") return french;
   if (/\bprint(ed)? ?name\b/i.test(spaced)) return "name";
   // "Date Signed" is the day of signing. "Possession Date" is a date to fill in, and not for a signer.
   if (/\bdate\b|\bdated\b/i.test(spaced)) return /\bsig(n|ned|nature|ning)?\b|signature/i.test(spaced) || new RegExp(`^((${PARTY}) )?dated?( (${PARTY}))?$`, "i").test(spaced) ? "date" : undefined;
@@ -238,7 +286,7 @@ function fieldKind(type: string | undefined, words: string): PlaceKind | undefin
 }
 
 /** Signature, initials, name and date fields of a fillable PDF, as spots. A field already filled in is left out. */
-function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number, items: Line[], rules: Rule[]): Candidate[] {
+function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number, items: Line[], rules: Rule[]) {
   const spots: Candidate[] = [];
   const widgets = (annotations as (Annotation & { fieldValue?: unknown })[]).filter((one) => one.subtype === "Widget" && one.rect?.length === 4 && !one.hidden);
   const sorted = widgets
@@ -251,7 +299,7 @@ function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number
   for (const { one, x, y, w, h } of sorted) {
     if (one.fieldType !== "Sig" && one.fieldType !== "Tx") continue;
     // A field with no area is not a place to write: a sealed PDF's own signature is one, and so are hidden fields.
-    if (w < 4 || h < 4 || one.hidden) continue;
+    if (w < 4 || h < 4 || one.readOnly) continue;
     if (one.fieldType === "Tx" && typeof one.fieldValue === "string" && one.fieldValue.trim()) continue;
     const named = `${one.fieldName ?? ""} ${one.alternativeText ?? ""}`.trim();
     let kind = fieldKind(one.fieldType, named);
@@ -270,7 +318,7 @@ function fieldSpots(page: number, annotations: unknown[], x0: number, y0: number
     if (kind) last = { kind, x, y, w, named: !numbered };
     spots.push({ id: "", page, ...(kind ? { kind } : {}), shape: "field", words, label: label.slice(0, 120), x: round(x), y: round(y), w: round(w), h: round(h), field: (one.fieldName ?? "").slice(0, 120) });
   }
-  return spots;
+  return { fields: spots, widgets: sorted.filter(({ w, h }) => w >= 4 && h >= 4) };
 }
 
 /** Two boxes on a page share some area. */
@@ -390,6 +438,23 @@ const NAME = new RegExp(`\\bprint(ed)? (full |legal )?name\\b|\\bname \\(?(pleas
 const DATE = new RegExp(`^dated?( signed| of (signature|signing|execution|acceptance))?$|^date\\s*(/|&|and)\\s*time$|^(signature|signing) date$|^(${PARTY})('?s)? date$|^date (${PARTY})$`);
 const ONLY_PARTY = new RegExp(`^(the )?(${PARTY})s?('?s)?( ?\\d| [a-d])?$`);
 
+// Avoid stamping amounts like "Initial deposit" or "Initial balance".
+function initialsLabel(text: string) {
+  return /\binitial(?:s|ed)\b|\binitial(?:$| (?:here|of|by|below|if|to|for)\b)/i.test(text);
+}
+
+// Only short, unambiguous labels. "Fait à" asks for a town and "Date de
+// naissance" is a birthday. Neither belongs to the signing date.
+function frenchLabel(text: string): PlaceKind | undefined {
+  const words = text.normalize("NFD").replace(/\p{M}/gu, "").replace(/’/g, "'");
+  if (/^(?:fait le|signe le|date de (?:la )?signature)$/.test(words)) return "date";
+  if (/^(?:nom (?:en lettres (?:moulees|majuscules)|du signataire)|nom et prenom du signataire)$/.test(words)) return "name";
+  if (/^(?:paraphes?|initiales)(?: (?:du |de la |de l'|des )[\w -]+)?$/.test(words)) return "initials";
+  if (/^(?:le |la |l')?(?:vendeur|vendeuse|acheteur|acheteuse|locataire|locateur|temoin|signataire)(?: ?\d+| [a-d])?$/.test(words))
+    return "signature";
+  return undefined;
+}
+
 /** What the words beside a line say goes on it. A sentence, or a label for something to fill in ("Date of birth",
  * "Address of Seller"), says nothing: most lines on a form are not for signing. */
 export function kindOf(label: string): PlaceKind | undefined {
@@ -402,7 +467,9 @@ export function kindOf(label: string): PlaceKind | undefined {
     .replace(/\s+/g, " ")
     .trim();
   if (!text || text.length > 70) return undefined;
-  if (/\binitial(s|ed)?\b/.test(text)) return "initials";
+  const french = frenchLabel(text);
+  if (french) return french;
+  if (initialsLabel(text)) return "initials";
   if (NAME.test(text)) return "name";
   if (DATE.test(text)) return "date";
   // "Signed and dated at ______" asks for a town.
@@ -509,11 +576,12 @@ const MARK_COLORS = [
 ];
 
 /** The original pages, with each signer's mark, initials, name, date, and filled text/checkmarks at their places. */
-export async function stampForm(original: Uint8Array, places: Place[], signatures: FormSignature[], options: { timeZone?: string } = {}): Promise<PDFDocument> {
+export async function stampForm(original: Uint8Array, places: Place[], signatures: FormSignature[], options: Layout & { timeZone?: string } = {}): Promise<PDFDocument> {
   const doc = await PDFDocument.load(original, { updateMetadata: false, ignoreEncryption: false });
-  clearFieldsAt(doc, places.filter((place) => signatures.some((one) => one.signer === place.signer)));
+  clearFieldsAt(doc, places.filter((place) => signatures.some((one) => one.signer === place.signer)), options);
   const fonts = { roman: await doc.embedFont(StandardFonts.Helvetica), italic: await doc.embedFont(StandardFonts.TimesRomanItalic) };
   const pages = doc.getPages();
+  const finish = beginDrawing(pages, options);
   for (const signature of signatures) {
     places.forEach((place, idx) => {
       if (place.signer !== signature.signer) return;
@@ -522,15 +590,21 @@ export async function stampForm(original: Uint8Array, places: Place[], signature
       const { x, y } = origin(page, place);
       switch (place.kind) {
         case "signature": {
-          // Keep the full attribution line right-aligned inside the box, scaling slightly on narrow lines so it never overflows left.
-          const note = winAnsi(`${signature.typedName} · signed with yesdoc`);
-          let noteSize = 4.5;
-          while (noteSize > 3.2 && fonts.roman.widthOfTextAtSize(note, noteSize) > place.w - 4) noteSize -= 0.25;
-          const noteW = fonts.roman.widthOfTextAtSize(note, noteSize);
-          const roomForSig = place.w - noteW - 8;
-          const sigW = roomForSig >= place.w * 0.45 ? Math.min(place.w * 0.7, roomForSig) : Math.max(24, place.w * 0.65);
-          drawMark(page, signature.mark, { x: x + 2, y: y + 1, w: sigW, h: Math.max(place.h, 14) });
-          tiny(page, fonts.roman, note, Math.max(x + 2, x + place.w - noteW - 1), y + 1.5, noteSize);
+          // The full name is on the certificate. On narrow forms keep the
+          // drawing inside its field and omit an attribution that cannot fit.
+          const note = pdfFontText(fonts.roman, `${signature.typedName} · signed with yesdoc`);
+          const width = printedWidth(fonts.roman, note);
+          const size = Math.min(4.5, (place.w - 4) / width);
+          const noteW = width * size;
+          const beside = place.w - noteW - 8 >= place.w * 0.45;
+          const print = size >= 3 && (beside || place.h >= 14);
+          const below = print && !beside ? size + 2 : 0;
+          drawMark(page, signature.mark, {
+            x: x + 2, y: y + 1 + below,
+            w: print && beside ? Math.min(place.w * 0.7, place.w - noteW - 8) : place.w - 4,
+            h: place.h - below - 2,
+          });
+          if (print) page.drawText(note, { x: x + place.w - noteW - 2, y: y + 1.5, size, font: fonts.roman, color: SOFT });
           break;
         }
         case "initials":
@@ -558,6 +632,7 @@ export async function stampForm(original: Uint8Array, places: Place[], signature
       }
     });
   }
+  finish();
   return doc;
 }
 
@@ -575,12 +650,13 @@ function drawCheck(page: PDFPage, x: number, y: number, w: number, h: number) {
 }
 
 /** Draws the sender's pre-filled text and checkmarks onto a copy of the original form before it is signed. */
-export async function fillForm(original: Uint8Array, fills: FormFill[]): Promise<Uint8Array> {
+export async function fillForm(original: Uint8Array, fills: FormFill[], options: Layout = {}): Promise<Uint8Array> {
   if (!fills.length) return original;
   const doc = await PDFDocument.load(original, { updateMetadata: false, ignoreEncryption: false });
-  clearFieldsAt(doc, fills);
+  clearFieldsAt(doc, fills, options);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const pages = doc.getPages();
+  const finish = beginDrawing(pages, options);
   for (const fill of fills) {
     const page = pages[fill.page - 1];
     if (!page) throw new Error(`Page ${fill.page} is not in the form.`);
@@ -591,6 +667,7 @@ export async function fillForm(original: Uint8Array, fills: FormFill[]): Promise
       drawFillText(page, font, fill.text, fill);
     }
   }
+  finish();
   return doc.save({ useObjectStreams: false });
 }
 
@@ -729,45 +806,45 @@ export async function editFormPages(bytes: Uint8Array, pageNumbers: number[]): P
 }
 
 /** A fillable field where a mark or fill is drawn would sit on top of it, and could be typed over later: it goes, and only it. */
-function clearFieldsAt(doc: PDFDocument, rects: { page: number; x: number; y: number; w: number; h: number }[]) {
-  let form;
-  try {
-    form = doc.getForm();
-  } catch {
-    return;
-  }
-  const pages = doc.getPages();
-  for (const field of form.getFields()) {
-    const hit = field.acroField.getWidgets().some((widget) => {
-      const rect = widget.getRectangle();
-      const at = widget.P() ? pages.findIndex((page) => page.ref === widget.P()) : -1;
-      return rects.some((place) => {
-        if (at >= 0 && at !== place.page - 1) return false;
-        const page = pages[place.page - 1];
-        if (!page) return false;
-        const { x, y } = origin(page, place);
-        return overlap({ x, y, w: place.w, h: place.h }, { x: rect.x, y: rect.y, w: rect.width, h: rect.height });
-      });
-    });
-    if (!hit) continue;
-    // Taken off its page and out of the form, but not deleted from the file: pdf-lib's own removeField deletes
-    // the objects and leaves a cross-reference table that strict readers report as damaged.
-    for (const widget of field.acroField.getWidgets()) {
-      const ref = doc.context.getObjectRef(widget.dict);
-      for (const page of pages) {
-        if (ref) page.node.removeAnnot(ref);
-        page.node.removeAnnot(field.ref);
-      }
+function clearFieldsAt(doc: PDFDocument, rects: { page: number; x: number; y: number; w: number; h: number }[], options: Layout) {
+  // The widget's /P entry is optional. Merged packets can even have visible
+  // widgets without an AcroForm. Inspect the actual annotations on each page.
+  const removed = new Set<PDFDict>();
+  for (const [index, page] of doc.getPages().entries()) {
+    const here = rects.filter(place => place.page === index + 1);
+    if (!here.length) continue;
+    const annots = page.node.Annots();
+    if (!annots) continue;
+    const box = bounds(page, options);
+    for (let i = annots.size() - 1; i >= 0; --i) {
+      const dict = annots.lookup(i);
+      if (!(dict instanceof PDFDict) || dict.get(PDFName.of("Subtype")) !== PDFName.of("Widget")) continue;
+      const rect = PDFWidgetAnnotation.fromDict(dict).getRectangle();
+      const widget = displayBox({ x: rect.x - box.x, y: rect.y - box.y, w: rect.width, h: rect.height }, box);
+      if (!here.some(place => overlap(place, widget))) continue;
+      annots.remove(i);
+      removed.add(dict);
     }
-    form.acroForm.removeField(field.acroField);
+  }
+  if (!removed.size || !doc.catalog.has(PDFName.of("AcroForm"))) return;
+  const form = doc.getForm();
+  for (const field of form.getFields()) {
+    const widgets = field.acroField.getWidgets();
+    if (!widgets.some(widget => removed.has(widget.dict))) continue;
+    // Leave other copies intact. Unlink rather than deleting PDF objects so
+    // strict readers can still resolve their cross-references.
+    if (widgets.every(widget => removed.has(widget.dict))) form.acroForm.removeField(field.acroField);
+    else for (let i = widgets.length - 1; i >= 0; --i)
+      if (removed.has(widgets[i]!.dict)) field.acroField.removeWidget(i);
   }
 }
 
 /** The original pages with each place outlined and named, for the business to check before sending and the signer to see where they sign. */
-export async function markForm(original: Uint8Array, places: Place[], names: Record<string, string>): Promise<Uint8Array> {
+export async function markForm(original: Uint8Array, places: Place[], names: Record<string, string>, options: Layout = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.load(original, { updateMetadata: false });
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
   const pages = doc.getPages();
+  const finish = beginDrawing(pages, options);
   const say: Record<PlaceKind, string> = { signature: "signs", initials: "initials", date: "date", name: "name", text: "text", check: "check" };
   const signerIds = [...new Set([...Object.keys(names), ...places.map((one) => one.signer)])];
   const colorOf = (signer: string) => {
@@ -796,6 +873,7 @@ export async function markForm(original: Uint8Array, places: Place[], names: Rec
       fit(page, font, caption, x + 2, y + 2, place.w - 4, 7, text);
     }
   }
+  finish();
   return doc.save({ useObjectStreams: false });
 }
 
@@ -817,24 +895,20 @@ function drawMark(page: PDFPage, mark: Mark, box: { x: number; y: number; w: num
   drawSmoothMark(page, mark, (px, py) => ({ x: box.x + (px - minX) * scale, y: box.y + (maxY - py) * scale }), { thickness: 1.15, color: INK });
 }
 
+// Standard fonts are drawn without kerning, just like the filled fields.
+function printedWidth(font: PDFFont, text: string) {
+  return [...text].reduce((sum, ch) => sum + font.widthOfTextAtSize(ch, 1), 0);
+}
+
 function fit(page: PDFPage, font: PDFFont, text: string, x: number, y: number, w: number, size: number, color = INK, opts: { center?: boolean; h?: number } = {}) {
-  const clean = winAnsi(text);
-  let s = size;
-  const maxW = Math.max(8, opts.center ? w - 4 : w);
-  while (s > 5 && font.widthOfTextAtSize(clean, s) > maxW) s -= 0.5;
-  const tw = font.widthOfTextAtSize(clean, s);
+  const clean = pdfFontText(font, text);
+  const width = printedWidth(font, clean);
+  const maxW = Math.max(1, opts.center ? w - 4 : w);
+  const s = Math.min(size, maxW / width, opts.h ? (opts.h - 1) * 0.8 : size);
+  const tw = width * s;
   const drawX = opts.center ? x + Math.max(2, (w - tw) / 2) : x;
   const drawY = opts.h && opts.h > 16 ? y + Math.max(2, (opts.h - s * 0.72) / 2) : y + 2;
   page.drawText(clean, { x: drawX, y: drawY, size: s, font, color });
-}
-
-function tiny(page: PDFPage, font: PDFFont, text: string, x: number, y: number, size = 4.5) {
-  page.drawText(winAnsi(text), { x, y, size, font, color: SOFT });
-}
-
-/** Characters the standard fonts can draw; others become "?". */
-function winAnsi(text: string) {
-  return text.normalize("NFC").replace(/[^\x20-\x7e -ÿ–—‘’“”•€]/g, "?");
 }
 
 export function initialsOf(name: string): string {

@@ -170,12 +170,21 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
 }
 
 /** Calls go over HTTP. A live draft's page waits on Convex's socket, opened the first time one waits. */
-function convexCalls(url: string): ConvexCalls {
-  const http = new ConvexHttpClient(url);
+export function convexCalls(url: string, options: { fetch?: typeof fetch; timeoutMs?: number } = {}): ConvexCalls {
+  const http = new ConvexHttpClient(url, {
+    fetch: (input, init) => {
+      const timeout = AbortSignal.timeout(options.timeoutMs ?? 15_000);
+      const signal = init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
+      return (options.fetch ?? fetch)(input, { ...init, signal });
+    },
+  });
   let socket: ConvexClient | undefined;
   return {
     query: (fn, args) => http.query(fn, args),
-    mutation: (fn, args) => http.mutation(fn, args),
+    // A warm function serves unrelated people concurrently. The SDK's
+    // default queue is per client. Order dependent writes by awaiting them
+    // in the store and never replay a mutation on an ambiguous timeout.
+    mutation: (fn, args) => http.mutation(fn, args, { skipQueue: true }),
     onUpdate: (fn, args, then, failed) => {
       socket ??= new ConvexClient(url, { unsavedChangesWarning: false });
       return socket.onUpdate(fn, args, then, failed);

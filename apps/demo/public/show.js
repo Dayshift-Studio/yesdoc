@@ -20,10 +20,22 @@ if (box) {
   let gap = 1000;
   const look = async () => {
     try {
-      const response = await fetch(`/show/${box.dataset.screen}.json`, { headers: { accept: "application/json" }, cache: "no-store" });
-      if (response.status === 404) return; // Gone: the page says so on reload.
+      const response = await fetch(`/show/${box.dataset.screen}.json`, { signal: AbortSignal.timeout(15000), headers: { accept: "application/json" }, cache: "no-store" });
+      if (response.status === 404) {
+        stopListening();
+        const again = document.createElement("a");
+        again.href = "/show";
+        again.textContent = "Open a new screen";
+        wait.querySelector(".screen-center").replaceChildren("This screen expired. ", again);
+        wait.hidden = false;
+        live.hidden = true;
+        frame.src = "about:blank";
+        return;
+      }
+      if (!response.ok) throw new Error();
       const now = await response.json();
       if (now.draftId && now.draftId !== shown) {
+        stopListening();
         shown = now.draftId;
         const go = () => {
           frame.src = `/live/${shown}?framed=1`;
@@ -42,7 +54,8 @@ if (box) {
   };
   setTimeout(look, gap);
 
-  listen();
+  const stopListening = listen() ?? (() => {});
+  window.addEventListener("pagehide", () => stopListening());
 
   function listen() {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -59,7 +72,7 @@ if (box) {
     let heard = ""; // What it has heard for sure, this call.
     let now = ""; // What it is still hearing.
     let asked = "";
-    let inFlight = false;
+    let reading;
     let again = false;
     let lastAt = 0;
     let soon;
@@ -79,9 +92,10 @@ if (box) {
     };
 
     async function read(force) {
+      if (!on) return;
       const text = said().slice(-1500);
       if (!text || (!force && text === asked)) return;
-      if (inFlight) return void (again = true);
+      if (reading) return void (again = true);
       // One reading at a time, no more than one a second: it keeps up with talking without running ahead of it.
       const wait = 1000 - (Date.now() - lastAt);
       if (wait > 0) {
@@ -89,60 +103,83 @@ if (box) {
         soon = setTimeout(() => read(force), wait);
         return;
       }
-      inFlight = true;
+      const request = reading = new AbortController();
+      const deadline = setTimeout(() => request.abort(), 15000);
       asked = text;
       lastAt = Date.now();
       try {
-        const response = await fetch(`/show/${box.dataset.screen}/heard`, { method: "POST", headers: { accept: "application/json" }, body: new URLSearchParams({ text }) });
+        const response = await fetch(`/show/${box.dataset.screen}/heard`, { method: "POST", signal: request.signal, headers: { accept: "application/json" }, body: new URLSearchParams({ text }) });
+        if (request !== reading) return;
         if (response.status === 429) return stop("This screen has listened for a long while. Open a fresh one to keep going.");
+        if (response.status === 404) return stop("Open a fresh screen to keep listening.");
         const sketch = response.ok ? await response.json() : null;
-        if (on && sketch) toFrame({ type: "yesdoc:sketch", sketch: { ...sketch, banner: "Heard on the call" } });
+        if (on && request === reading && sketch) toFrame({ type: "yesdoc:sketch", sketch: { ...sketch, banner: "Heard on the call" } });
       } catch {
         // Missed: the next words read again.
       } finally {
-        inFlight = false;
-        if (again && on) {
-          again = false;
-          read(false);
+        clearTimeout(deadline);
+        if (request === reading) {
+          reading = undefined;
+          if (again && on) {
+            again = false;
+            read(false);
+          }
         }
       }
     }
 
     function start() {
-      ear = new Recognition();
-      ear.lang = navigator.language || "en-US";
-      ear.continuous = true;
-      ear.interimResults = true;
+      try {
+        ear = new Recognition();
+        ear.lang = navigator.language || "en-US";
+        ear.continuous = true;
+        ear.interimResults = true;
+      } catch {
+        return stop("Couldn’t start listening. Check your microphone.");
+      }
+      const active = ear;
       ear.onresult = (event) => {
+        if (!on || active !== ear) return;
         now = "";
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const one = event.results[i];
-          if (one.isFinal) heard = `${heard} ${one[0].transcript}`.trim();
+          if (one.isFinal) heard = `${heard} ${one[0].transcript}`.trim().slice(-1500);
           else now += one[0].transcript;
         }
         show();
         read(false);
       };
       ear.onerror = (event) => {
+        if (active !== ear) return;
         if (event.error === "not-allowed" || event.error === "service-not-allowed") stop("The browser won't let this page use the microphone.");
+        else if (event.error !== "no-speech") stop("Couldn’t keep listening. Check your connection and microphone.");
       };
       // Browsers stop listening after a quiet spell: carry on while it's switched on.
       ear.onend = () => {
-        if (!on) return;
-        if (now) heard = `${heard} ${now}`.trim();
+        if (!on || active !== ear) return;
+        if (now) heard = `${heard} ${now}`.trim().slice(-1500);
         now = "";
         try {
           ear.start();
         } catch {
-          setTimeout(() => on && start(), 400);
+          setTimeout(() => on && active === ear && start(), 400);
         }
       };
-      ear.start();
+      try { ear.start(); } catch { stop("Couldn’t start listening. Check your microphone."); }
     }
 
     function stop(why) {
       on = false;
-      ear?.abort?.();
+      clearTimeout(soon);
+      reading?.abort();
+      reading = undefined;
+      again = false;
+      lastAt = 0;
+      heard = now = asked = "";
+      words.replaceChildren();
+      const active = ear;
+      ear = undefined;
+      try { active?.abort?.(); } catch { /* Already closed by the browser. */ }
       button.setAttribute("aria-pressed", "false");
       label.textContent = why ? "Listen again" : "Listen to the call";
       button.title = why || "";
@@ -158,13 +195,12 @@ if (box) {
       button.title = "";
       start();
       show();
-      // Wake the reader up, so the first real reading is quick.
-      if (heard) read(true);
     });
 
     // The agent edited the draft: ask again what's still to come.
     addEventListener("message", (event) => {
-      if (event.origin === location.origin && event.data?.type === "yesdoc:redrawn" && on) read(true);
+      if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === "yesdoc:redrawn" && on) read(true);
     });
+    return () => { if (on) stop(); };
   }
 }

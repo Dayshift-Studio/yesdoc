@@ -5,6 +5,7 @@
 // Anything outside it is a request the sender has to agree to.
 
 import { changes, type Change } from "./changes.ts";
+import { emptyAnswers } from "./when.ts";
 import type { Answers, Doc, Item } from "./types.ts";
 
 export type Room =
@@ -16,7 +17,7 @@ export type Room =
 /** Splits the change from `doc` to `wanted` into what the reader may answer
  * themselves and what only the sender can change. */
 export function room(doc: Doc, wanted: Doc): Room {
-  const answers: Required<Pick<Answers, "on" | "group" | "qty" | "choice">> = { on: {}, group: {}, qty: {}, choice: {} };
+  const answers = emptyAnswers();
   const was = new Map<string, Item>(doc.parts.flatMap((part) => (part.kind === "lines" ? part.items.map((item) => [item.id, item] as const) : [])));
   const asked = new Map<string, Doc["parts"][number]>(doc.parts.map((part) => [part.id, part]));
   // The wanted document with every answerable value put back as the sender
@@ -73,5 +74,5 @@ const sameRange = (a: Item["qtyRange"], b: Item["qtyRange"]) => a?.min === b?.mi
 
 /** Answers with the empty kinds left out. */
 function trim(answers: Answers): Answers {
-  return Object.fromEntries(Object.entries(answers).filter(([, v]) => v && Object.keys(v).length)) as Answers;
+  return Object.fromEntries(Object.entries(answers).filter(([, v]) => v && Object.keys(v).length).map(([k, v]) => [k, { ...v }])) as Answers;
 }

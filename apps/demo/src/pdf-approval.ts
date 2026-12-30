@@ -20,13 +20,14 @@ function positive(value: unknown, label: string): number {
   return value;
 }
 
-// Form Studio normally shortens long names and drops empty rows. For an
-// approval, only accept edits that make it through to the review unchanged.
+// Never let an incomplete row, shortened name or invalid signing order
+// silently change the recipient list the person reviewed in Form Studio.
 // checkDoc still owns address syntax, recipient limits and duplicate checks.
-function checkIdentities(data: Record<string, unknown>, base: DocInput) {
+export function checkFormIdentities(data: Record<string, unknown>, base: DocInput) {
   const title = data.title === undefined ? data.formName : data.title;
   if (title !== undefined) text(title, "the agreement title", 200);
-  if (data.fromName !== undefined) text(data.fromName, "your business name", 120);
+  // Form Studio can use the account's business name when this is blank.
+  text(data.fromName, "your business name", 120, true);
   text(data.fromEmail, "your email", 254, true);
   text(data.expiresAt, "the expiry", 64, true);
 
@@ -52,7 +53,8 @@ function checkIdentities(data: Record<string, unknown>, base: DocInput) {
 /** Build a separate priced agreement. The original PDF and its spots, fills
  * and boilerplate do not become part of what the customer is approving. */
 export function pdfApproval(data: Record<string, unknown>, base: DocInput): DocInput {
-  checkIdentities(data, base);
+  checkFormIdentities(data, base);
+  if (data.fromName !== undefined) text(data.fromName, "your business name", 120);
   const pricing = record(data.pricing, ["currency", "items", "tax", "totalCents"], "the prices");
   if (pricing.currency !== "CAD" && pricing.currency !== "USD") throw new FormError("Choose CAD or USD.");
   const total = positive(pricing.totalCents, "the total in cents");

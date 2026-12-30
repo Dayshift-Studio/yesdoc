@@ -110,26 +110,47 @@ function autoAssign(spots, signers) {
   return places;
 }
 
+const pdfFetch = (url, options) => fetch(url, {
+  ...options, headers: { ...options?.headers, "X-YesDoc-Layout": "display" },
+  signal: AbortSignal.timeout(90000), redirect: "error",
+});
+
+// Validate a complete packet before changing the PDF or remapping any
+// fields in the editor. A successful HTTP response alone is insufficient.
+function checkedPacket(packet, expectedPages) {
+  if (typeof packet?.pdf !== "string" || !/^[a-f0-9]{64}$/.test(packet.pdf) ||
+      packet.pdfUrl !== `/form/${packet.pdf}.pdf` ||
+      !Array.isArray(packet.pages) || !packet.pages.length ||
+      (expectedPages !== undefined && expectedPages !== packet.pages.length) ||
+      (packet.pageCount !== undefined && packet.pageCount !== packet.pages.length) ||
+      !packet.pages.every((p, i) => p?.page === i + 1 && Number.isFinite(p.width) && p.width > 0 && Number.isFinite(p.height) && p.height > 0 &&
+        (p.rotation === undefined || [0, 90, 180, 270].includes(p.rotation))) ||
+      !Array.isArray(packet.spots) || !packet.spots.every(s => Number.isSafeInteger(s?.page) && s.page > 0 && s.page <= packet.pages.length &&
+        Object.hasOwn(SIGNER_KINDS, s.kind) && [s.x, s.y, s.w, s.h].every(Number.isFinite) && s.w > 0 && s.h > 0))
+    throw new Error("Couldn’t verify every page. Try the PDF again.");
+  return packet;
+}
+
 async function uploadSinglePdf(file, self = false) {
-  const response = await fetch(self ? "/business/upload?self=1" : "/business/upload", {
+  const response = await pdfFetch(self ? "/business/upload?self=1" : "/business/upload", {
     method: "POST",
     headers: { "Content-Type": "application/pdf", "X-File-Name": encodeURIComponent(file.name) },
     body: file,
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error ?? `Couldn't read "${file.name}".`);
-  return body;
+  return checkedPacket(body);
 }
 
-async function mergePdfIds(pdfs) {
-  const response = await fetch("/business/upload/merge", {
+async function mergePackets(packets) {
+  const response = await pdfFetch("/business/upload/merge", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ pdfs }),
+    body: JSON.stringify({ pdfs: packets.map(packet => packet.pdf) }),
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error ?? "Couldn't combine those PDFs.");
-  return body;
+  return checkedPacket(body, packets.reduce((count, packet) => count + packet.pages.length, 0));
 }
 
 function requireMatchingPages(previous, next) {
@@ -168,14 +189,14 @@ async function openSelfLink() {
   try {
     const token = params.get("self");
     if (!selfEmail || !token || params.getAll("self").length !== 1) throw new Error("Open this link in the YesDoc account you used in chat.");
-    const res = await fetch("/business/upload/self?token=" + encodeURIComponent(token), {
+    const res = await pdfFetch("/business/upload/self?token=" + encodeURIComponent(token), {
       credentials: "same-origin", cache: "no-store", referrerPolicy: "no-referrer",
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.email !== selfEmail)
       throw new Error(data.error || "This signing link is unavailable. Ask for a new link in your chat.");
+    openSelf(data.fileName || "Document to sign.pdf", checkedPacket(data));
     history.replaceState(null, "", "/business/upload");
-    openSelf(data.fileName || "Document to sign.pdf", data);
   } catch (error) {
     editor.replaceChildren(Object.assign(el("p", "notice error", error.message || "Couldn’t open this PDF. Try the link again."), { role: "alert" }));
   }
@@ -213,14 +234,14 @@ if (uploadForm && out && (personalUpload || !params.has("self"))) {
     sampleBtn.textContent = "Opening sample…";
     out.replaceChildren(el("p", "hint", "Loading the sample listing agreement and finding signature spots…"));
     try {
-      const response = await fetch("/business/upload/sample", { method: "POST" });
+      const response = await pdfFetch("/business/upload/sample", { method: "POST" });
       const body = await response.json();
       out.textContent = "";
       if (!response.ok) {
         out.append(Object.assign(el("p", "notice error", body.error ?? "Couldn't open the sample."), { role: "alert" }));
         return;
       }
-      openStudio(body.fileName || "Exclusive-Seller-Listing-Agreement.pdf", body);
+      openStudio(body.fileName || "Exclusive-Seller-Listing-Agreement.pdf", checkedPacket(body));
     } catch {
       out.replaceChildren(Object.assign(el("p", "notice error", "Couldn't reach YesDoc. Check your connection and try again."), { role: "alert" }));
     } finally {
@@ -255,7 +276,7 @@ if (uploadForm && out && (personalUpload || !params.has("self"))) {
       } else {
         const uploaded = [];
         for (const f of files) uploaded.push(await uploadSinglePdf(f));
-        const merged = await mergePdfIds(uploaded.map((u) => u.pdf));
+        const merged = await mergePackets(uploaded);
         const packetName =
           files.length === 2
             ? `${cleanTitle(files[0].name)} + ${cleanTitle(files[1].name)}.pdf`
@@ -327,10 +348,12 @@ function formatCc(cc) {
     editor.hidden = false;
     editor.replaceChildren(el("p", "hint", seedMode === "from" ? "Loading your form layout…" : "Loading agreement into Form Studio…"));
     const ask = seedMode !== "from" && params.get("ask");
-    fetch(`/business/upload/doc/${encodeURIComponent(seedId)}?mode=${encodeURIComponent(seedMode)}${ask ? "&ask=" + encodeURIComponent(ask) : ""}`)
+    pdfFetch(`/business/upload/doc/${encodeURIComponent(seedId)}?mode=${encodeURIComponent(seedMode)}${ask ? "&ask=" + encodeURIComponent(ask) : ""}`)
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error || "Could not load that agreement.");
+        if (body.mode !== seedMode || !Array.isArray(body.places) || !body.signers?.length)
+          throw new Error("Reopen the current agreement to load the form.");
         if (body.mode === "from") {
           // A previous upload may already have client information printed on it.
           // Reuse the positions against a freshly chosen file only.
@@ -347,7 +370,8 @@ function formatCc(cc) {
           uploadForm.querySelector("[data-upload-sample]").hidden = true;
           return;
         }
-        openStudio(body.fileName || "Uploaded-form.pdf", body, [body.fileName || "Uploaded-form.pdf"], body);
+        if (body.docId !== seedId || !Number.isSafeInteger(body.baseRev)) throw new Error("Reopen the current agreement to load the form.");
+        openStudio(body.fileName || "Uploaded-form.pdf", checkedPacket(body), [body.fileName || "Uploaded-form.pdf"], body);
       })
       .catch((problem) => {
         editor.hidden = true;
@@ -481,7 +505,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       pages = prev.pages;
       spots = prev.spots;
       realSpots = spots.filter((s) => !s.suggested);
-      pdfPromise = null;
+      releasePdf();
       rebuildSheets();
       syncFileMeta();
       syncAiPrompt();
@@ -675,9 +699,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     addPdfBtn.textContent = "Combining…";
     try {
       const oldPageCount = pages.length;
-      const moreIds = [];
-      for (const f of more) moreIds.push((await uploadSinglePdf(f)).pdf);
-      const merged = await mergePdfIds([state.pdf, ...moreIds]);
+      const packets = [{ pdf: state.pdf, pages }];
+      for (const f of more) packets.push(await uploadSinglePdf(f));
+      const merged = await mergePackets(packets);
       snapshot();
       state.pdf = merged.pdf;
       state.pdfUrl = merged.pdfUrl || `/form/${merged.pdf}.pdf`;
@@ -694,7 +718,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       if (newSpots.length) {
         state.places.push(...autoAssign(newSpots, state.signers));
       }
-      pdfPromise = null;
+      releasePdf();
       rebuildSheets();
       syncFileMeta();
       syncAiPrompt();
@@ -735,7 +759,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       realSpots = spots.filter((s) => !s.suggested);
       state.selected = null;
       state.editingFillIdx = -1;
-      pdfPromise = null;
+      releasePdf();
       rebuildSheets();
       syncFileMeta();
       syncAiPrompt();
@@ -752,6 +776,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   const swapBtn = el("button", "quiet small", "Start over");
   swapBtn.type = "button";
   swapBtn.addEventListener("click", () => {
+    if (pdfBusy()) return;
     if (reusableLayout) {
       location.assign("/business/upload");
       return;
@@ -966,6 +991,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     });
   }
 
+  // Keep the same id if a response is lost after the server saves the form.
+  const sendId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
   const sendBtn = el("button", "wide", sendLabel);
   sendBtn.type = "button";
   sendBtn.addEventListener("click", async () => {
@@ -1014,6 +1041,11 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         return;
       }
     } else if (!self && !(await reviewRecipients(cc))) return;
+    if (previewProblem()) {
+      sendErr.textContent = previewProblem();
+      sendErr.hidden = false;
+      return;
+    }
     sendBtn.disabled = true;
     sendBtn.textContent = self || nativeMode ? "Preparing review…" : sendingLabel;
     try {
@@ -1040,8 +1072,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         return out;
       });
       const endpoint = self ? "/business/upload/self" : nativeMode ? "/business/upload/approval" : isReviseMode ? `/business/upload/${seed.mode}/${encodeURIComponent(seed.docId)}` : "/business/upload/send";
-      const file = { pdf: state.pdf, formName: state.formName, title: state.title.trim() || state.formName };
-      const res = await fetch(endpoint, {
+      const file = { pdf: state.pdf, formName: state.formName, title: state.title.trim() || state.formName,
+        ...(pages.some(p => p.rotation) ? { coordinates: "display" } : {}) };
+      const res = await pdfFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(self ? {
@@ -1060,11 +1093,14 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
           ...(cc.length ? { cc } : {}),
           ...(expiresAt ? { expiresAt } : {}),
           ...(nativeMode ? { ...converted, proof: uploaded.proof } : { places: cleanPlaces, fills: cleanFills }),
-          ...(isReviseMode ? { revisionNote: state.revisionNote.trim(), baseRev: seed.baseRev } : {}),
+          ...(isReviseMode ? { revisionNote: state.revisionNote.trim(), baseRev: seed.baseRev } : { sendId }),
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || (self && (!data.ok || !data.docId || !data.url))) {
+      if (res.status >= 500) throw new Error("Send unconfirmed");
+      if (res.ok && (typeof data.url !== "string" || !data.url.startsWith(nativeMode ? "/business/proposed/" : self ? "/d/" : "/business/d/")))
+        throw new Error("Missing review link");
+      if (!res.ok) {
         sendBtn.disabled = false;
         sendBtn.textContent = nativeMode ? "Review YesDoc" : sendLabel;
         if (data.field === "expiresAt") return showExpiryError();
@@ -1074,9 +1110,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         sendErr.hidden = false;
         return;
       }
-      location.assign(data.url || `/business/d/${data.docId}`);
+      location.assign(data.url);
     } catch {
-      sendErr.textContent = "Couldn't reach YesDoc. Check your connection and try again.";
+      sendErr.textContent = "Couldn’t confirm the result. Check Agreements before trying again.";
       sendErr.hidden = false;
       sendBtn.disabled = false;
       sendBtn.textContent = nativeMode ? "Review YesDoc" : sendLabel;
@@ -1249,7 +1285,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   main.append(pagesWrap);
 
   // Quietly load saved layouts from previously sent forms so freshly filled board PDFs can reuse spots in 1 click.
-  if (!self) fetch("/business/upload/layouts.json")
+  if (!self) pdfFetch("/business/upload/layouts.json")
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => {
       const all = Array.isArray(data?.layouts) ? data.layouts : [];
@@ -1299,7 +1335,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         try {
           // Read just the chosen layout. Loading every earlier PDF when
           // opening the editor is expensive and the user may edit pages.
-          const response = await fetch(`/business/upload/doc/${encodeURIComponent(chosen.id)}?mode=from`);
+          const response = await pdfFetch(`/business/upload/doc/${encodeURIComponent(chosen.id)}?mode=from`);
           if (!response.ok) throw new Error("Could not load that layout. Choose another form.");
           const source = await response.json();
           if (source.mode !== "from" || source.pdf || !source.places?.length) throw new Error("Refresh to load the latest layout.");
@@ -1327,13 +1363,24 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
 
   // Lazy PDF loader.
   let pdfPromise = null;
+  let previewAttempt = 0;
+  function releasePdf() {
+    pdfPromise?.then(doc => doc.destroy()).catch(() => {});
+    pdfPromise = null;
+  }
   function loadPdf() {
-    pdfPromise ||= (async () => {
-      const lib = await import("/static/pdfjs/pdf.min.mjs");
-      lib.GlobalWorkerOptions.workerSrc = "/static/pdfjs/pdf.worker.min.mjs";
-      return lib.getDocument({ url: state.pdfUrl, isEvalSupported: false, enableXfa: false }).promise;
-    })();
-    return pdfPromise;
+    if (pdfPromise) return pdfPromise;
+    const url = state.pdfUrl;
+    const count = pages.length;
+    const retry = previewAttempt ? "?retry=" + previewAttempt : "";
+    const pending = pdfPromise = import("./pdf-preview.js" + retry).then(({ openPdf }) => openPdf(url, count));
+    pending.catch(() => {
+      if (pdfPromise === pending) {
+        previewAttempt++;
+        pdfPromise = null;
+      }
+    });
+    return pending;
   }
 
   function offerApproval(panel) {
@@ -1447,50 +1494,74 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   function renderPageCanvas(sheetObj) {
     if (sheetObj.drawn) return;
     sheetObj.drawn = true;
-    loadPdf()
+    const current = loadPdf();
+    current
       .then(async (doc) => {
         const page = await doc.getPage(sheetObj.pg.page);
+        if (!sheetObj.node.isConnected || current !== pdfPromise) return;
         const width = Math.max(sheetObj.node.clientWidth || 640, 320);
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const view = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * dpr });
+        const original = page.getViewport({ scale: 1 });
+        const unit = page.userUnit || 1;
+        if (Math.abs(original.width / unit - sheetObj.pg.width) >= 1 ||
+            Math.abs(original.height / unit - sheetObj.pg.height) >= 1 ||
+            page.rotate !== (sheetObj.pg.rotation ?? 0)) throw new Error("PDF page dimensions changed");
+        const view = doc.viewport(page, width);
         const canvas = document.createElement("canvas");
         canvas.width = Math.floor(view.width);
         canvas.height = Math.floor(view.height);
         canvas.setAttribute("aria-label", `Page ${sheetObj.pg.page} of ${pages.length}`);
-        await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
+        await doc.render(page, canvas, view);
+        if (current !== pdfPromise) return;
         const blank = sheetObj.node.querySelector(".fe-blank");
         if (blank) blank.replaceWith(canvas);
+        sheetObj.failed = false;
+        if (sheetObj.node.isConnected) refreshToolbarAndStatus();
       })
       .catch(() => {
         const blank = sheetObj.node.querySelector(".fe-blank");
-        if (self) {
-          if (blank) blank.textContent = "Page preview unavailable. Reopen the PDF to try again.";
-          sendErr.hidden = false;
-          sendErr.textContent = "We couldn’t display the PDF. Reopen it before signing.";
-          sendBtn.disabled = true;
-          return;
-        }
-        if (blank) blank.textContent = "Page preview unavailable — spots still apply to the PDF.";
+        if (!blank?.isConnected || (pdfPromise && current !== pdfPromise)) return;
+        sheetObj.failed = true;
+        const retry = el("button", "quiet small", "Retry preview");
+        retry.type = "button";
+        retry.addEventListener("click", event => {
+          event.stopPropagation();
+          sendErr.hidden = true;
+          // PDF.js caches rejected page requests. Reopen the same file and
+          // retry outstanding pages without changing the editor or layout.
+          releasePdf();
+          for (const sheet of Object.values(state.sheets)) {
+            const waiting = sheet.node.querySelector(".fe-blank");
+            if (!sheet.drawn || !waiting) continue;
+            waiting.textContent = "Loading preview…";
+            sheet.failed = false;
+            sheet.drawn = false;
+            renderPageCanvas(sheet);
+          }
+          refreshToolbarAndStatus();
+        });
+        blank.replaceChildren(el("span", "", "Page preview unavailable."), retry);
+        refreshToolbarAndStatus();
       });
   }
 
   let pageBusy = false;
   let layoutBusy = false;
   function pdfBusy() {
-    return pageBusy || layoutBusy || swapKeepBtn.disabled || addPdfBtn.disabled;
+    return pageBusy || layoutBusy || swapKeepBtn.disabled || addPdfBtn.disabled || sendBtn.disabled;
   }
   async function applyPageOrder(pageOrder) {
     if (pdfBusy() || !pageOrder.length) return;
     pageBusy = true;
     addPdfErr.hidden = true;
     try {
-      const response = await fetch("/business/upload/pages", {
+      const response = await pdfFetch("/business/upload/pages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pdf: state.pdf, pages: pageOrder }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Could not update pages.");
+      checkedPacket(data, pageOrder.length);
       snapshot();
       if (pageOrder.some((num, i) => i > 0 && pageOrder[i - 1] > num)) state.reordered = true;
       const remap = new Map();
@@ -1509,7 +1580,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       pages = Array.isArray(data.pages) ? data.pages : [];
       spots = Array.isArray(data.spots) ? data.spots : [];
       realSpots = spots.filter((s) => !s.suggested);
-      pdfPromise = null;
+      releasePdf();
       rebuildSheets();
       syncFileMeta();
       syncAiPrompt();
@@ -1582,7 +1653,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
       });
 
       sheet.addEventListener("click", (event) => {
-        if (state.preview || (self && !sheet.querySelector("canvas"))) return;
+        if (state.preview || !sheet.querySelector("canvas")) return;
         if (event.target !== sheet && event.target.tagName !== "CANVAS" && !event.target.classList.contains("fe-blank")) return;
         const r = sheet.getBoundingClientRect();
         const [bw, bh] = SIZES[state.brush.kind];
@@ -1708,7 +1779,19 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     });
   }
 
+  function previewProblem() {
+    if (nativeMode) return "";
+    const sheets = Object.values(state.sheets);
+    if (sheets.some(sheet => sheet.failed))
+      return "Retry the unavailable page preview before continuing.";
+    if (sheets.some(sheet => sheet.drawn && !sheet.node.querySelector("canvas")))
+      return "Wait for the page preview to load.";
+    return "";
+  }
+
   function readinessProblem() {
+    const preview = previewProblem();
+    if (preview) return preview;
     if (self) {
       if (!state.signers[0].name.trim()) return "Enter your full name.";
       if (!state.places.some(p => p.kind === "signature")) return "Choose where your signature goes on the PDF.";
@@ -1791,7 +1874,11 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     const fillBit = fillCount ? ` · ${fillCount} filled ${fillCount === 1 ? "field" : "fields"}` : "";
     const missing = state.signers.filter((s) => !state.places.some((p) => p.signer === s.id && p.kind === "signature"));
     const unassigned = realSpots.filter((s) => !covered(s));
-    if (self) {
+    const preview = previewProblem();
+    if (preview) {
+      statusMsg.textContent = preview;
+      statusMsg.className = "fe-status warn";
+    } else if (self) {
       statusMsg.textContent = missing.length
         ? "Tap a signature line or place your own spot."
         : "You’ll review your selected spots before signing.";

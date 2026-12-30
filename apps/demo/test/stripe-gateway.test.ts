@@ -22,6 +22,7 @@ const attempt = randomBytes(24).toString("hex");
 const checkout = { account, attempt, createdAt: Math.floor(Date.now() / 1000), amount: 123750, currency: "CAD", returnUrl, cancelUrl };
 const session = {
   object: "checkout.session", id: "cs_test_Example", livemode: false, url: "https://checkout.stripe.com/c/pay/cs_test_Example",
+  status: "open", payment_status: "unpaid",
   amount_total: checkout.amount, currency: "cad", mode: "payment", metadata: { yesdoc_attempt: attempt },
 };
 
@@ -113,6 +114,7 @@ test("a checkout link is released only for its exact amount, currency and attemp
   await gateway.checkout({ ...checkout, currency: "USD" });
   assert.equal(new URLSearchParams(calls[1]!.body).get("line_items[0][price_data][currency]"), "usd");
   for (const mismatch of [{ amount_total: checkout.amount + 1 }, { currency: "usd" },
+    { status: "complete" }, { status: "expired" }, { payment_status: "paid" },
     { metadata: { yesdoc_attempt: "other" } }, { mode: "subscription" }]) {
     const bad = stub(accountResponse, { ...session, ...mismatch });
     await assert.rejects(bad.gateway.checkout(checkout), (e: unknown) => e instanceof Error && !(e instanceof CheckoutNotCreated));

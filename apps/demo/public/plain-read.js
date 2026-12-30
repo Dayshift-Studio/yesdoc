@@ -48,12 +48,29 @@ function side(title, notes) {
 async function draw() {
   const who = slot.dataset.who;
   let read;
+  let stale = false;
   try {
-    const response = await fetch(slot.dataset.src, { headers: { accept: "application/json" } });
+    const response = await fetch(slot.dataset.src, { signal: AbortSignal.timeout(130000), headers: { accept: "application/json" }, cache: "no-store" });
+    stale = response.status === 409;
     read = await response.json();
-    if (!response.ok) throw new Error(read.error || "YesDoc couldn't read this agreement just now.");
-  } catch (problem) {
-    slot.replaceChildren(el("p", "plain-read-wait", problem.message || "YesDoc couldn't read this agreement just now. Reload the page to try again."));
+    const valid = person => typeof person?.name === "string" && Array.isArray(person.notes) &&
+      person.notes.every(one => typeof one?.note === "string" && typeof one.quote === "string");
+    if (!response.ok || !valid(read?.sender) || !valid(read?.signer)) throw new Error();
+  } catch {
+    const wait = el("p", "plain-read-wait", stale
+      ? "The agreement changed. Reload the page to review the latest terms and notes."
+      : "YesDoc couldn’t load the notes just now. ");
+    if (!stale) {
+      const retry = el("button", "quiet", "Try again");
+      retry.type = "button";
+      retry.addEventListener("click", () => {
+        retry.disabled = true;
+        retry.textContent = "Loading notes…";
+        draw();
+      });
+      wait.append(retry);
+    }
+    slot.replaceChildren(wait);
     return;
   }
   const head = el("div", "plain-head");

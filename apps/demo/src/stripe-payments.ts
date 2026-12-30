@@ -175,6 +175,17 @@ export function stripePayments(settings: Settings) {
     return !!last && active(last) && last.step === step;
   }
 
+  // A provider response can predate a new receipt, a pause or a business
+  // closing the checkout. Recheck the reservation last, after reading terms.
+  async function checkRedirect(docId: string, account: string, token: string, opened: LogLine | undefined) {
+    await store.logHead(docId, { fresh: true });
+    const next = await quote(await service.state(docId), account);
+    const merchant = await ownerOf(docId);
+    if (!opened || next?.token !== token || merchant?.id !== account || merchant.status !== "ready" ||
+        (await store.logHead(job(docId), { fresh: true }))?.hash !== opened.hash)
+      throw new CheckoutChanged();
+  }
+
   async function open(docId: string, token: string): Promise<string> {
     const account = await ownerOf(docId);
     if (account?.status !== "ready") throw new CheckoutChanged();
@@ -214,11 +225,10 @@ export function stripePayments(settings: Settings) {
         session.status !== "open" ||
         session.payment_status !== "unpaid" ||
         !session.url ||
-        new URL(session.url).origin !== "https://checkout.stripe.com" ||
-        (await ownerOf(docId))?.status !== "ready" ||
-        (await quote(await service.state(docId), account.id))?.token !== token
+        new URL(session.url).origin !== "https://checkout.stripe.com"
       )
         throw new CheckoutChanged();
+      await checkRedirect(docId, account.id, token, head);
       return session.url;
     }
     if (current.status !== "creating") throw new CheckoutChanged();
@@ -251,9 +261,8 @@ export function stripePayments(settings: Settings) {
         await put(key, head, { ...current, status: "closed" });
       throw error;
     }
-    await put(key, head, { ...current, status: "open", session: session.id });
-    if ((await ownerOf(docId))?.status !== "ready" || (await quote(await service.state(docId), account.id))?.token !== token)
-      throw new CheckoutChanged();
+    const opened = await put(key, head, { ...current, status: "open", session: session.id });
+    await checkRedirect(docId, account.id, token, opened);
     return session.url;
   }
 
@@ -305,7 +314,7 @@ export function stripePayments(settings: Settings) {
     if (sessionId && sessionId !== a.session) return;
     const session = await gateway.session(account, a.session);
     async function update(status: Attempt["status"]) {
-      const head = await store.logHead(key);
+      const head = await store.logHead(key, { fresh: true });
       const latest = value(head);
       if (!latest || latest.status === "review" || latest.status === status) return;
       if (status !== "review" && (latest.attempt !== attempt || !active(latest))) return;
@@ -384,7 +393,7 @@ export function stripePayments(settings: Settings) {
         const state = await service.state(docId);
         const lines = await store.readLog(state.docId);
         if (lines.some((line) => line.data.processorKey === key)) return true;
-        const latest = value(await store.logHead(job(state.docId)));
+        const latest = value(await store.logHead(job(state.docId), { fresh: true }));
         if (
           !returning &&
           (latest?.status === "review" ||

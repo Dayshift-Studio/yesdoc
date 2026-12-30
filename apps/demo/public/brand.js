@@ -8,14 +8,19 @@ for (const input of document.querySelectorAll("input[type=file][data-kind]")) {
     if (!file) return;
     const say = (text) => status && (status.textContent = text);
     say(input.dataset.kind === "document" ? "Reading it…" : "Adding it…");
+    input.disabled = true;
     try {
       const type = file.type || (file.name.endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
-      const response = await fetch("/business/brand/file", { method: "POST", headers: { "Content-Type": type, "X-File-Name": encodeURIComponent(file.name) }, body: file });
+      const response = await fetch("/business/brand/file", { method: "POST", signal: AbortSignal.timeout(90000), redirect: "error", headers: { "Content-Type": type, "X-File-Name": encodeURIComponent(file.name) }, body: file });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) return say(body.error ?? "That didn't work. Try another file.");
-      location.assign(body.go ?? "/business/brand");
+      if (typeof body.go !== "string" || !body.go.startsWith("/business/brand")) throw new Error();
+      location.assign(body.go);
     } catch {
-      say("The upload failed. Check your connection and try again.");
+      say("Couldn’t confirm the upload. Check your brand before trying again.");
+    } finally {
+      input.value = "";
+      input.disabled = false;
     }
   });
 }

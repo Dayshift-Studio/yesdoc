@@ -10,7 +10,7 @@ import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore 
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { CheckoutNotCreated, stripeGateway, type StripeGateway } from "../src/stripe-gateway.ts";
-import { stripePayments } from "../src/stripe-payments.ts";
+import { CheckoutChanged, stripePayments } from "../src/stripe-payments.ts";
 
 const account = "acct_fictional";
 const owner = "owner";
@@ -247,6 +247,43 @@ test("a stale amount, foreign event, or conflicting offline receipt cannot silen
   assert.equal((await x.state()).payments, 1);
   assert.equal((await x.manager.offer(await x.state()))?.state, "review");
   assert.equal(x.notices.length, 0);
+});
+
+test("a receipt recorded during checkout creation stops the outdated redirect and preserves the payment", async t => {
+  const x = await setup(t);
+  const checkout = x.gateway.checkout;
+  x.gateway.checkout = async input => {
+    const result = await checkout(input);
+    await x.service.payStep(x.docId, "deposit", { amountCents: 100, method: "cash" });
+    return result;
+  };
+  await assert.rejects(x.start(), CheckoutChanged);
+  const review = await x.manager.offer(await x.state(), true);
+  assert.equal(review?.state, "review");
+  assert.ok(review?.hold);
+  await x.manager.close(x.docId, review.hold);
+  assert.equal((await x.manager.offer(await x.state()))?.amount, 26150);
+  assert.equal((await x.state()).payments, 1);
+  assert.equal(x.creates.length, 1);
+});
+
+test("reopening a checkout cannot return a stale link after the business closes it during the provider call", async t => {
+  const x = await setup(t);
+  const { token } = await x.start();
+  const hold = (await x.manager.offer(await x.state(), true))?.hold;
+  assert.ok(hold);
+  const session = x.gateway.session;
+  x.gateway.session = async (...args) => {
+    const old = { ...await session(...args) };
+    x.gateway.session = session;
+    await x.manager.close(x.docId, hold);
+    return old;
+  };
+  await assert.rejects(x.manager.open(x.docId, token), CheckoutChanged);
+  assert.equal(x.session.status, "expired");
+  assert.equal(await x.manager.blocked(x.docId, "deposit"), false);
+  assert.equal((await x.state()).payments, 0);
+  assert.equal(x.creates.length, 1);
 });
 
 test("the business opts in, the client pays, only a signed notification issues a receipt, and the frozen PDF stays put", async (t) => {

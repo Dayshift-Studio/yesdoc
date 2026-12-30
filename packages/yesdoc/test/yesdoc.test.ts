@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { main } from "../src/cli.ts";
 import { checkDraft, createClient, toSelf, tryLink, type Draft } from "../src/index.ts";
@@ -34,10 +35,28 @@ test("checkDraft passes a good draft with no id and says what to fix in a bad on
   assert.deepEqual(checkDraft(draft()), []);
   const bad = checkDraft({ ...draft(), parts: [{ kind: "lines", id: "work", items: [{ id: "x", text: "X", qty: 1, unitCents: "95" }] }] });
   assert.ok(bad.some((p) => p.at === "parts[0].items[0].unitCents"));
+  const sameAddress = checkDraft({ ...draft(), signers: [...draft().signers, { id: "jo", name: "Jo", email: "Sam@example.com" }] });
+  assert.ok(sameAddress.some(p => p.at === "signers[1].email"));
   assert.equal(checkDraft("nope")[0]!.at, "(document)");
 });
 
-test("toSelf makes the sender and every signer one address, and tryLink carries the draft", () => {
+test("toSelf removes additional delivery routes and never transfers another signer's PDF spots", () => {
+  const original: Draft = { ...draft(), cc: [{ email: "finance@example.com" }], signers: [
+    { id: "s1", name: "Sam", email: "sam@example.com", phone: "+15875550123", order: 1 },
+    { id: "s2", name: "Jo", email: "jo@example.com", order: 2 },
+  ] };
+  const before = structuredClone(original);
+  const mine = toSelf(original, "me@example.com");
+  assert.deepEqual(mine.signers, [{ id: "s1", name: "Sam", email: "me@example.com" }]);
+  assert.equal(mine.cc, undefined);
+  assert.deepEqual(original, before);
+  assert.deepEqual(checkDraft(mine), []);
+  original.form = { pdf: "f".repeat(64), places: original.signers.map(({ id }, i) =>
+    ({ kind: "signature", signer: id, page: 1, x: 50, y: 50 + i * 50, w: 100, h: 20 })) };
+  assert.ok(checkDraft(toSelf(original, "me@example.com")).some(problem => problem.at === "form.places[1].signer"));
+});
+
+test("toSelf makes the sender and signer one address, and tryLink carries the draft", () => {
   const mine = toSelf(draft(), "me@example.com");
   assert.equal(mine.from.email, "me@example.com");
   assert.deepEqual(mine.signers!.map((s) => s.email), ["me@example.com"]);
@@ -103,15 +122,34 @@ test("the command checks, sends to you, and explains what went wrong", async () 
   assert.match((await run("frobnicate")).err, /no "frobnicate" command/);
 
   const real = globalThis.fetch;
-  const install = fakeInstall(() => [201, { status: "sent", page: "https://x.test/d/abc", data: "", sentTo: "me@example.com", mailed: false }]);
+  const install = fakeInstall(() => [201, { status: "sent", page: "https://x.test/d/abc", data: "https://x.test/d/abc/doc.json", sentTo: "me@example.com", mailed: false }]);
   globalThis.fetch = install.fetch;
   try {
+    for (const help of ["--help", "-h"]) {
+      const result = await run("send", file, help);
+      assert.equal(result.code, 0);
+      assert.match(result.out, /yesdoc check/);
+    }
+    for (const args of [
+      ["--to-m", "me@example.com"], ["--to-me"], ["--base"], ["--to-me", "--base", "https://x.test"],
+      ["--base="], ["--to-me", "one@example.com", "--to-me", "two@example.com"],
+      ["--base", "https://x.test", "--base", "https://y.test"], ["unexpected.json"],
+    ]) {
+      assert.equal((await run("send", file, ...args)).code, 2, args.join(" "));
+    }
+    assert.equal((await run("example", "renovation-quote", file)).code, 2);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), draft());
+    assert.equal(install.asked.length, 0);
     const sent = await run("send", file, "--to-me", "me@example.com", "--base", "https://x.test");
     assert.equal(sent.code, 0);
     assert.match(sent.out, /https:\/\/x\.test\/d\/abc/);
     assert.doesNotMatch(sent.out, /emailed|on its way/);
     assert.equal(install.asked[0]!.body.document.signers[0].email, "me@example.com");
     assert.equal((await run("send", file, "--to-me", "nobody")).code, 2);
+    assert.equal((await run("send", "-", "--to-me=me@example.com", "--base=https://x.test")).code, 0);
+    assert.equal(install.asked[1]!.body.document.signers[0].email, "me@example.com");
+    assert.equal(install.asked[1]!.url, "https://x.test/api/send");
+    assert.equal(install.asked.length, 2);
   } finally {
     globalThis.fetch = real;
   }
@@ -131,4 +169,46 @@ test("the published build runs on its own", () => {
   assert.equal(execFileSync("node", [join(here, "dist/cli.js"), "check", file], { encoding: "utf8" }).trim(), "Ready to send.");
   assert.match(readFileSync(join(here, "dist/types/yesdoc/src/index.d.ts"), "utf8"), /export declare function checkDraft/);
   assert.doesNotMatch(readFileSync(join(here, "dist/index.js"), "utf8"), /from "\.\.?\//, "the library is one file");
+});
+
+test("invitation hints, private query values and anchors stay out of SDK data requests", async () => {
+  const install = fakeInstall(url => [200, { url }]);
+  const client = createClient({ base: "https://x.test", fetch: install.fetch });
+  for (const link of ["/d/abc?as=s1#sign", "https://x.test/d/abc/?c=example", "https://x.test/d/abc/doc.json#details", "abc#sign"])
+    assert.deepEqual(await client.read(link), { url: "https://x.test/d/abc/doc.json" });
+});
+
+test("invalid responses and lost send acknowledgments cannot report success or retry the send", async () => {
+  const sent = { status: "sent", page: "https://x.test/d/abc", data: "https://x.test/d/abc/doc.json" };
+  for (const [status, body] of [
+    [201, null], [201, {}], [201, { status: "sent" }], [201, { ...sent, data: "" }], [201, { ...sent, mailed: "yes" }],
+    [201, { ...sent, statusUrl: false }], [202, { status: "awaiting_sender" }], [502, {}],
+  ] as const) {
+    const install = fakeInstall(() => [status, body]);
+    await assert.rejects(createClient({ fetch: install.fetch }).send(draft()), /Check your agreements/);
+    assert.equal(install.asked.length, 1);
+  }
+  const client = createClient({ fetch: async () => new Response("<html>Login</html>") });
+  await assert.rejects(client.read("abc"), /invalid JSON/);
+  await assert.rejects(client.send(draft()), /Check your agreements/);
+  const malformed = createClient({ fetch: fakeInstall(() => [200, { status: "sent" }]).fetch });
+  await assert.rejects(malformed.status("https://x.test/api/send/t"), /status/);
+  await assert.rejects(malformed.examples(), /examples/);
+  await assert.rejects(malformed.example("test"), /example/);
+  const offline = createClient({ fetch: async () => { throw new Error("Offline"); } });
+  await assert.rejects(offline.send(draft()), /Check your agreements/);
+  assert.throws(() => createClient({ timeoutMs: 0 }), /timeoutMs/);
+});
+
+test("a timed-out send aborts the outstanding request and never retries automatically", async () => {
+  const requests: AbortSignal[] = [];
+  const slow = createClient({ timeoutMs: 10, fetch: async (_, init) => {
+    if (init?.signal) requests.push(init.signal);
+    await delay(1000, undefined, { signal: init?.signal ?? undefined });
+    return new Response("{}", { status: 400 });
+  } });
+  await assert.rejects(slow.send(draft()), /Check your agreements/);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]!.aborted, true);
+  assert.equal(requests[0]!.reason.name, "TimeoutError");
 });

@@ -2,7 +2,7 @@
 // until the sender requests a proposal. The original never becomes a bill.
 import { invoicePrices } from "./pdf-prices.js";
 
-const amount = cents => (cents / 100).toFixed(2);
+const amount = cents => Math.floor(cents / 100) + "." + String(cents % 100).padStart(2, "0");
 function hundredths(value) {
   const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
   if (!match) return NaN;

@@ -29,7 +29,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import type { DatabaseSync } from "node:sqlite";
 
 import { actAs, actor, answersOf, sayWhere, changes, consent, freezeDoc, maskEmail, maskSigner, nextSays, PickError, previewDoc, stillToSign, YesdocError, type Answers, type BrandLook, type Doc, type DocState, type FrozenDoc, type Problem, type SigningService } from "@yesdoc/core";
-import { aimedAtAssistant, room, unhide } from "@yesdoc/schema";
+import { aimedAtAssistant, answerAt, room, unhide } from "@yesdoc/schema";
 
 export { aimedAtAssistant };
 
@@ -524,18 +524,18 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       if (part.kind === "lines") {
         for (const item of part.items) {
           const kind = item.kind ?? "fixed";
-          if (kind === "optional" && (answers.on?.[item.id] ?? item.on)) q.set(`on.${item.id}`, "1");
+          if (kind === "optional" && (answerAt(answers.on, item.id) ?? item.on)) q.set(`on.${item.id}`, "1");
           if (kind === "choice" && item.group && !q.has(`group.${item.group}`)) {
-            const picked = answers.group?.[item.group] ?? part.items.find((one) => one.group === item.group && one.on)?.id;
+            const picked = answerAt(answers.group, item.group) ?? part.items.find((one) => one.group === item.group && one.on)?.id;
             if (picked) q.set(`group.${item.group}`, picked);
           }
-          if (item.qtyRange) q.set(`qty.${item.id}`, String(answers.qty?.[item.id] ?? item.qty));
+          if (item.qtyRange) q.set(`qty.${item.id}`, String(answerAt(answers.qty, item.id) ?? item.qty));
         }
       } else if (part.kind === "choice") {
-        const picked = answers.choice?.[part.id] ?? part.picked;
+        const picked = answerAt(answers.choice, part.id) ?? part.picked;
         if (picked) q.set(`choice.${part.id}`, picked);
       } else if (part.kind === "field") {
-        const value = answers.field?.[part.id];
+        const value = answerAt(answers.field, part.id);
         if (value !== undefined && String(value).trim() !== "") q.set(`field.${part.id}`, String(value));
       }
     }
@@ -569,7 +569,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     const ticks = view.todo.filter((p) => p.at.startsWith("ack."));
     // The reader's own notes come along when the private link is what was given.
     const noted = side === "reader" ? await shown(docId, key, doc, state.rev) : undefined;
-    const at: Record<string, { flag: "attention" | "info"; note: string; n: number; phrase?: string; ask?: string }[]> = {};
+    const at: Record<string, { flag: "attention" | "info"; note: string; n: number; phrase?: string; ask?: string }[]> = Object.create(null);
     for (const note of noted?.notes ?? [])
       if (!note.stale) (at[note.at] ??= []).push({ flag: note.flag, note: note.note, n: note.n, ...(note.phrase ? { phrase: note.phrase } : {}), ...(note.ask ? { ask: note.ask } : {}) });
     const page = noted?.left && key ? linkOf(docId, key) : undefined;

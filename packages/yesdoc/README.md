@@ -20,10 +20,10 @@ The last command prints the agreement link and reports whether the mailer accept
 | --- | --- |
 | `yesdoc check <file>` | Checks a document. Each problem says where it is and how to fix it. |
 | `yesdoc send <file>` | Sends it, with no account. If it goes to anyone but you, you first confirm it from your inbox. |
-| `yesdoc send <file> --to-me <email>` | Sends it to yourself, at once. |
+| `yesdoc send <file> --to-me <email>` | Sends a private trial copy to your email. It uses one signer and removes SMS delivery and CC recipients. A PDF with fields for multiple signers needs a single-signer layout for this trial. |
 | `yesdoc status <statusUrl>` | Shows where a send stands. |
 | `yesdoc read <link or id>` | Prints a sent document as data: its parts, status and history. |
-| `yesdoc examples` / `yesdoc example <slug> [file]` | Lists the example agreements, or saves one to start from. |
+| `yesdoc examples` / `yesdoc example <slug> [file]` | Lists the examples, prints one or saves it to a new file. Existing files are preserved. |
 | `yesdoc try <file>` | Prints a link that opens the document in a browser for whoever opens it to send to themselves. |
 | `yesdoc skill [dir]` | Saves the Agent Skill, by default to `.claude/skills/yesdoc/SKILL.md`. |
 
@@ -58,7 +58,9 @@ const result = await yesdoc.send(draft);
 // { status: "problems", problems }: nothing was sent
 ```
 
-Every type and helper from the schema is exported too: `Doc`, `Part`, `check`, `changes`, `checkAnswers` and the rest. The JSON Schema itself is `yesdoc/schema.json`, and its permanent address is `https://yesdoc.dev/schema/v1.json`.
+The client gives each request 30 seconds by default. Use `createClient({ timeoutMs: 60000 })` to allow a minute. A timeout, connection failure, server error or unreadable success response can happen after the server accepts a send. In that case `send` throws and never retries automatically. Check your agreements and inbox before trying again. If you have a `statusUrl`, call `yesdoc.status(statusUrl)` to check progress.
+
+The package also exports the schema types and helpers, including `Doc`, `Part`, `check`, `changes` and `checkAnswers`. The JSON Schema itself is `yesdoc/schema.json`, and its permanent address is `https://yesdoc.dev/schema/v1.json`.
 
 ## For agents
 

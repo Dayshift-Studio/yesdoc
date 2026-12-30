@@ -91,6 +91,9 @@ function stateOf(draft: Draft, today: string) {
 }
 
 export type Turn = { reply: string; draft: Draft; changed: Change[] };
+export class DraftChanged extends Error {
+  constructor() { super("This draft changed while the assistant was working. Review it before trying again."); }
+}
 
 export function createAssistant(options: AssistantOptions) {
   const call = options.fetch ?? fetch;
@@ -115,6 +118,11 @@ export function createAssistant(options: AssistantOptions) {
   async function turn(drafts: Drafts, start: Draft, said: string, onSaved?: (draft: Draft) => void, note?: string): Promise<Turn> {
     const today = now().toISOString().slice(0, 10);
     let draft = start;
+    const refresh = async () => {
+      const fresh = await drafts.get(start.id);
+      if (!fresh || fresh.owner !== start.owner) throw new DraftChanged();
+      return fresh;
+    };
     const before: DraftInput = start.input;
     const history: Message[] = (start.chat ?? []).slice(-KEPT_MESSAGES).map((one) => ({ role: one.role === "person" ? "user" : "assistant", content: one.text }) as Message);
     const messages: Message[] = [
@@ -128,6 +136,7 @@ export function createAssistant(options: AssistantOptions) {
       const calls = (message.tool_calls ?? []).filter((one) => one.function?.name === "edit_draft");
       if (!calls.length) {
         reply = (message.content ?? "").trim();
+        if (!reply) throw new Error("The model gave no answer.");
         break;
       }
       messages.push({ role: "assistant", content: message.content ?? null, tool_calls: calls });
@@ -135,8 +144,9 @@ export function createAssistant(options: AssistantOptions) {
         let args: { moves?: unknown };
         try {
           args = JSON.parse(one.function.arguments || "{}");
+          if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error();
         } catch {
-          messages.push({ role: "tool", tool_call_id: one.id, content: "The arguments were not JSON. Send them again." });
+          messages.push({ role: "tool", tool_call_id: one.id, content: "Send the arguments again as a JSON object." });
           continue;
         }
         const moved = applyMoves(draft.input, args.moves);
@@ -149,8 +159,7 @@ export function createAssistant(options: AssistantOptions) {
         const next: Draft = { ...draft, rev: draft.rev + 1, input: got.draft, lit: changes(draftShape(draft.input, { date: today }).doc, draftShape(got.draft, { date: today }).doc) };
         if (!(await drafts.save(draft.rev, next))) {
           // Someone else (another tab, a connected assistant) moved it: read it again and carry on from there.
-          const fresh = await drafts.get(draft.id);
-          if (fresh) draft = fresh;
+          draft = await refresh();
           messages.push({ role: "tool", tool_call_id: one.id, content: `The draft changed meanwhile, nothing was applied. It now reads: ${stateOf(draft, today)}` });
           continue;
         }
@@ -164,22 +173,21 @@ export function createAssistant(options: AssistantOptions) {
         });
       }
     }
-    if (!reply) reply = "Done. Have a look at the page.";
+    if (!reply) reply = "I reached the editing limit for this message. Check the draft before continuing.";
     // The conversation is kept on the draft, under the newest revision.
     const at = now().toISOString();
-    const chat = [...(draft.chat ?? []), { role: "person" as const, text: said, at }, { role: "assistant" as const, text: reply, at }].slice(-KEPT_MESSAGES);
     for (let attempt = 0; attempt < 3; attempt++) {
+      // Merge into the conversation we just read, including any replies
+      // committed by another tab while the gateway was answering.
+      const chat = [...(draft.chat ?? []), { role: "person" as const, text: said, at }, { role: "assistant" as const, text: reply, at }].slice(-KEPT_MESSAGES);
       const kept: Draft = { ...draft, rev: draft.rev + 1, chat, lit: draft.rev === start.rev ? [] : draft.lit };
       if (await drafts.save(draft.rev, kept)) {
-        draft = kept;
-        break;
+        const at0 = { date: today };
+        return { reply, draft: kept, changed: changes(draftShape(before, at0).doc, draftShape(kept.input, at0).doc) };
       }
-      const fresh = await drafts.get(draft.id);
-      if (!fresh) break;
-      draft = fresh;
+      draft = await refresh();
     }
-    const at0 = { date: today };
-    return { reply, draft, changed: changes(draftShape(before, at0).doc, draftShape(draft.input, at0).doc) };
+    throw new DraftChanged();
   }
 
   return { turn, model };

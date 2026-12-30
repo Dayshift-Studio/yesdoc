@@ -39,6 +39,8 @@ test("money is said the way a voice says it", () => {
   assert.equal(spokenMoney(600000, "USD"), "6,000 dollars");
   assert.equal(spokenMoney(114050, "CAD"), "1,140 dollars and 50 cents");
   assert.equal(spokenMoney(100, "EUR"), "1 euro");
+  assert.equal(spokenMoney(-1, "GBP"), "minus 1 penny");
+  assert.equal(sayable("Credit: -$0.50."), "Credit: minus 50 cents.");
   assert.equal(sayable('Added: "Album", $750.00.', "USD"), "Added: Album, 750 dollars.");
 });
 
@@ -54,6 +56,20 @@ test("what is still open, in page order, including what starts picked", () => {
   const where = sayWhere(doc, { group: { Coverage: "pkg-full" }, on: { album: false }, field: { date: "2027-06-12" } }, ["guests"]);
   assert.equal(where.ask, undefined);
   assert.match(where.say, /everything I need to ask.*one statement for you to read and tick yourself/);
+});
+
+test("voice offers every line of a group across sections and asks only unanswered questions", () => {
+  const split: Doc = { ...doc, parts: [
+    { kind: "lines", id: "day", items: [{ id: "short", kind: "choice", group: "constructor", text: "Short", qty: 1, unitCents: 12000 }] },
+    { kind: "lines", id: "night", items: [{ id: "long", kind: "choice", group: "constructor", text: "Long", qty: 1, unitCents: 30000, on: true }] },
+    { kind: "field", id: "valueOf", type: "text", ask: "Where are we meeting?" },
+  ] };
+  const questions = openItems(split, { group: {}, field: {} });
+  assert.deepEqual(questions.map(q => q.at), ["constructor", "valueOf"]);
+  assert.deepEqual(questions[0]!.options?.map(o => o.id), ["short", "long"]);
+  assert.match(questions[0]!.ask, /starts on Long/);
+  assert.equal(sayTotal(split), "That comes to 300 dollars.");
+  assert.deepEqual(openItems(split, { group: { constructor: "short" }, field: { valueOf: "Studio" } }), []);
 });
 
 test("an edit is read back as what changed and what it now comes to", () => {

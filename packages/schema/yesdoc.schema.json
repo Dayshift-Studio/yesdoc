@@ -135,6 +135,10 @@
           "type": "string",
           "maxLength": 200
         },
+        "coordinates": {
+          "const": "display",
+          "description": "Measure positions from the bottom left of the displayed page after PDF rotation. Omit for unrotated page coordinates."
+        },
         "places": {
           "type": "array",
           "maxItems": 400,

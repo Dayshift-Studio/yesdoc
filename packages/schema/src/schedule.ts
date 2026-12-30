@@ -37,16 +37,41 @@ function dueOf(due: Due, doc: Doc, answers: Answers, signedOn?: string): { date?
   return typeof given === "string" && /^\d{4}-\d{2}-\d{2}$/.test(given) ? { date: addDays(given, due.days), due: words } : { due: words };
 }
 
+/** Round half up to a cent without multiplying a large amount past
+ * the safe integer limit. Rates and amounts are whole numbers. */
+export function basisPoints(cents: number, rate: number): number {
+  const whole = Math.trunc(cents / 10000);
+  return whole * rate + Math.floor(((cents % 10000) * rate + 5000) / 10000);
+}
+
 /** Works out each step's amount and date. `totalCents` is the document's
  * total for these answers. `signedOn` (YYYY-MM-DD) is known once signed. */
 /** `fixed` holds amounts that no longer move, by step id: a step that was
  * paid in full keeps what was paid, even when a change order moves the
  * total. What the total gains or loses then falls to the "rest" step. */
 export function settleSchedule(part: SchedulePart, doc: Doc, totalCents: number, answers: Answers = {}, signedOn?: string, fixed: Record<string, number> = {}): SettledStep[] {
-  const amount = (step: Step) => (fixed[step.id] !== undefined && !step.rest ? fixed[step.id] : step.percent !== undefined ? Math.floor((totalCents * step.percent + 5000) / 10000) : step.cents);
-  const set = part.steps.reduce((sum, step) => sum + (amount(step) ?? 0), 0);
-  return part.steps.map((step) => {
-    const cents = step.rest ? Math.max(0, totalCents - set) : amount(step);
+  // Round running shares for a complete percentage split. Rounding each
+  // independently can add or lose cents (e.g. 50/50 of $10.01). Keep
+  // partial schedules independent. An extra "rest" step is zero on a
+  // complete split, unless a previously paid share is now fixed.
+  const split = part.steps.every(s => !s.cents)
+    && part.steps.reduce((sum, s) => sum + (s.percent ?? 0), 0) === 10000;
+  let percent = 0;
+  let allocated = 0;
+  const amounts = part.steps.map(step => {
+    if (step.rest) return undefined;
+    let cents = step.cents;
+    if (step.percent !== undefined) {
+      percent += step.percent;
+      const through = basisPoints(totalCents, split ? percent : step.percent);
+      cents = split ? through - allocated : through;
+      allocated = through;
+    }
+    return Object.hasOwn(fixed, step.id) ? fixed[step.id] : cents;
+  });
+  const set = amounts.reduce<number>((sum, amount) => sum + (amount ?? 0), 0);
+  return part.steps.map((step, i) => {
+    const cents = step.rest ? Math.max(0, totalCents - set) : amounts[i];
     return {
       id: step.id,
       text: step.text,

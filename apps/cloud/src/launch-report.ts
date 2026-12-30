@@ -2,6 +2,7 @@
 // into one document. Missing historical delivery evidence stays unknown.
 import { fingerprint, fold, sha256, SqliteStore, type Doc, type FrozenDoc, type LogLine, type Store } from "@yesdoc/core";
 import { verifyPdf } from "@yesdoc/verify";
+import { copyHistory } from "@yesdoc/demo/src/copy-delivery.ts";
 import { indexedDocs, type DocIndex } from "@yesdoc/demo/src/docs.ts";
 import { normalEmail, OWNER } from "@yesdoc/demo/src/accounts.ts";
 import { pilotEntries } from "@yesdoc/demo/src/pilot.ts";
@@ -49,6 +50,7 @@ async function version(store: Store, id: string, n: number, expected: unknown) {
 // signing credential or attempt to reseal a restored customer's document.
 export async function verifyArchive(store: Store, id: string, lines: LogLine[]) {
   fold(id, lines);
+  const signed = new Map<string, number>();
   let versions = 0,
     sealed = 0;
   for (const line of lines) {
@@ -66,9 +68,16 @@ export async function verifyArchive(store: Store, id: string, lines: LogLine[]) 
     if (typeof data.sealed === "string") {
       const bytes = await verifiedBlob(store, data.sealed);
       const seal = await store.findSealByHash(data.sealed);
-      if (seal?.docId !== id || (await verifyPdf(bytes)).status !== "intact") throw Error("Unverified seal");
+      if (seal?.docId !== id || (data.n !== undefined && seal.n !== data.n) ||
+          (await verifyPdf(bytes)).status !== "intact") throw Error("Unverified seal");
+      if (line.kind === "signed") signed.set(data.sealed, seal.n);
       sealed++;
     }
+  }
+  // Deliveries are a separate chain of references, never additional seals.
+  for (const { data } of await copyHistory(store, id)) {
+    if (typeof data.sealed !== "string" || typeof data.n !== "number" || signed.get(data.sealed) !== data.n)
+      throw Error("Signed copy does not match its agreement and version");
   }
   return { versions, sealed };
 }

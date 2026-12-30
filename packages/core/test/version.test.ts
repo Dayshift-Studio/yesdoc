@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import test from "node:test";
 
 import { PDFDocument } from "pdf-lib";
 
+import { encodePng } from "../src/brand-pdf.ts";
 import { sha256 } from "../src/canonical.ts";
 import { freeze, PickError, type Draft } from "../src/model.ts";
 import { draftToDoc, freezeDoc } from "../src/parts.ts";
-import { addSignaturePage, checkMark, drawVersion } from "../src/pdf.ts";
+import { addSignaturePage, checkMark, drawStatement, drawVersion } from "../src/pdf.ts";
 
 const draft: Draft = {
   id: "d1",
@@ -57,6 +60,62 @@ test("the same version gives the same fingerprint and the same PDF bytes", async
   const pdfB = await drawVersion(b.frozen, b.fingerprint);
   assert.equal(sha256(pdfA), sha256(pdfB));
 });
+
+test("long names, private reference numbers and large amounts stay readable inside the printed page", async () => {
+  const contact = "office@" + "a".repeat(58) + "." + "b".repeat(40) + ".example.com";
+  const reference = "JOB" + "W".repeat(180) + "ENDING";
+  const from = { name: "Wide Window Works ".repeat(23).trim(), email: contact };
+  const taxNumber = "REG" + "W".repeat(37);
+  const long = { ...draft, title: "Window".repeat(29), from, intro: reference, taxBps: 0,
+    taxLabel: "W".repeat(32), taxNumber,
+    items: [{ id: "work", text: reference, qty: 1, unit: "metres of replacement windows", unitCents: 8_000_000_000_000_001 }] };
+  const { frozen, fingerprint } = freezeDoc(draftToDoc(long), {}, 1);
+  const logo = { png: true, bytes: encodePng(4, 4, Buffer.alloc(4 * 4 * 4, 255)), w: 4, h: 4, wide: false };
+  for (const image of [undefined, logo]) {
+    const pdf = await drawVersion(frozen, fingerprint, undefined, { name: from.name, ink: [0, 0, 0], accent: [0.3, 0.4, 0.6], serif: true, band: [0, 0, 0], image });
+    const raw = printable(pdf);
+    assert.ok(raw.includes(contact), "complete address");
+    assert.ok(raw.includes(reference), "complete reference");
+    assert.ok(raw.includes(taxNumber), "complete tax registration");
+    assert.equal(raw.split("$80,000,000,000,000.01").length - 1, 4);
+  }
+});
+
+test("the full payment reference prints inside the receipt without obscuring its label or balance", async () => {
+  const at = "2026-12-05T00:00:00.000Z";
+  const reference = "TRANSFER" + "W".repeat(72);
+  const doc = await drawStatement({
+    kind: "receipt", i: 1, from: draft.from, to: draft.to, title: draft.title, currency: "CAD",
+    at, amountCents: 2500, invoicedCents: 0, paidCents: 2500,
+    step: { text: "Deposit", cents: 10000, paidCents: 2500, method: "e-Transfer", source: "recorded", paidOn: at.slice(0, 10), reference },
+    version: { n: 1, signedAt: at, fingerprint: "1".repeat(64), totalCents: 10000 },
+    logHead: "2".repeat(64), logLength: 5, sealedBy: "Test signer",
+  });
+  const raw = printable(await doc.save());
+  assert.ok(raw.includes(reference));
+  assert.ok(raw.includes("$75.00"));
+});
+
+function printable(pdf: Uint8Array) {
+  const read = (arg: string) => execFileSync("pdftotext", [arg, "-", "-"], { input: pdf, stdio: "pipe", cwd: tmpdir(), encoding: "utf8", timeout: 15_000 });
+  let count = 0;
+  for (const page of read("-bbox").split("<page ")) {
+    const boxes = [...page.matchAll(/<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">([^<]*)<\/word>/g)];
+    for (const box of boxes) {
+      const [, left, top, right, bottom, word] = box;
+      assert.ok(Number(left) >= 52 && Number(right) <= 560 && Number(top) >= 38 && Number(bottom) < 780,
+        `${word} runs outside the printable page at ${left},${top} to ${right},${bottom}`);
+      for (const other of boxes) {
+        if (box === other || Math.abs(Number(top) - Number(other[2])) > 2) continue;
+        const across = Math.min(Number(right), Number(other[3])) - Math.max(Number(left), Number(other[1]));
+        assert.ok(across <= 1, `${word} overlaps ${other[5]} by ${across} points`);
+      }
+      count++;
+    }
+  }
+  assert.ok(count > 30);
+  return read("-raw").replace(/\s/g, "");
+}
 
 test("the signature page follows the shown pages", async () => {
   const { frozen, fingerprint } = freezeDoc(draftToDoc(draft), {}, 1);

@@ -1,14 +1,114 @@
 // Finding where people sign on an uploaded form, and drawing their marks there.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import test from "node:test";
 
-import { PDFDocument } from "pdf-lib";
+import { degrees, PDFDocument, PDFName } from "pdf-lib";
 
-import { fillForm, kindOf, markForm, mergeForms, readForm, stampForm } from "../src/form.ts";
+import { displayBox, displaySize, fillForm, kindOf, markForm, mergeForms, readForm, stampForm } from "../src/form.ts";
 import { fillableForm, sampleForm } from "./form-fixture.ts";
 
 const mark = [[[10, 10], [200, 120], [400, 40]]];
+
+function grayscale(input: Uint8Array, width: number, height: number) {
+  const bitmap = execFileSync("pdftoppm", ["-cropbox", "-singlefile", "-gray", "-r", "72", "-"],
+    { input, stdio: "pipe", cwd: tmpdir(), timeout: 15_000 });
+  const header = Buffer.from(`P5\n${width} ${height}\n255\n`);
+  assert.ok(bitmap.subarray(0, header.length).equals(header));
+  return bitmap.subarray(header.length);
+}
+
+test("rotated and cropped pages render preview, sender text and signer marks at the reviewed locations", async () => {
+  const layout = { coordinates: "display" } as const;
+  for (const angle of [0, 90, 180, 270, -90]) {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([480, 680]);
+    page.setCropBox(35, 50, 400, 600);
+    page.setRotation(degrees(angle));
+    const bytes = await doc.save();
+    const info = (await readForm(bytes)).pages[0]!;
+    const { width, height } = displaySize(info);
+    assert.deepEqual([width, height], angle % 180 ? [600, 400] : [400, 600]);
+    const fill = { kind: "text", text: "Sender", page: 1, x: 42, y: 72, w: 100, h: 20 } as const;
+    const place = { kind: "signature", signer: "s", page: 1, x: width - 200, y: 160, w: 170, h: 24 } as const;
+    const shown = await fillForm(bytes, [fill], layout);
+    const preview = await markForm(shown, [place], { s: "Sam" }, layout);
+    const final = await (await stampForm(shown, [place], [{ signer: "s", typedName: "Sam", signedAt: "2026-12-21T17:45:00Z", mark }], layout)).save();
+    for (const input of [preview, final]) {
+      // Verify actual rendered ink using a separate PDF implementation.
+      const ink = grayscale(input, width, height);
+      const inside = (box: typeof place | typeof fill, x: number, y: number) =>
+        x >= box.x - 2 && x <= box.x + box.w + 2 && y >= box.y - 2 && y <= box.y + box.h + 2;
+      let sender = 0, signer = 0;
+      for (let i = 0; i < ink.length; ++i) {
+        if (ink[i]! > 210) continue;
+        const x = i % width, y = height - Math.floor(i / width);
+        if (inside(fill, x, y)) sender++;
+        else if (inside(place, x, y)) signer++;
+        else assert.fail(`Ink outside both fields at ${x}, ${y} on the ${angle}° page`);
+      }
+      assert.ok(sender > 25 && signer > 50, `Both fields visible at ${angle}°`);
+    }
+  }
+});
+
+test("display coordinates clear only the underlying rotated widget, and older layouts keep raw positions", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([400, 600]);
+  page.setRotation(degrees(90));
+  const form = doc.getForm();
+  for (const [key, x, y] of [["First", 100, 400], ["Second", 150, 160]] as const)
+    form.createTextField(key).addToPage(page, { x, y, width: 20, height: 100, borderWidth: 0 });
+  const bytes = await doc.save();
+  const fill = { kind: "check", page: 1, x: 100, y: 400, w: 20, h: 100 } as const;
+  const display = displayBox(fill, (await readForm(bytes)).pages[0]!);
+  assert.deepEqual(display, { ...fill, x: 400, y: 280, w: 100, h: 20 });
+  for (const edited of [await fillForm(bytes, [fill]), await fillForm(bytes, [display], { coordinates: "display" })]) {
+    const result = await PDFDocument.load(edited);
+    assert.deepEqual(result.getForm().getFields().map(field => field.getName()), ["Second"]);
+  }
+});
+
+test("a printed rule cannot make a filled or read-only widget a signing suggestion", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage();
+  for (const [id, y] of [["SellerSignature", 600], ["OwnerSignature", 500], ["BuyerSignature", 400]] as const) {
+    page.drawLine({ start: { x: 50, y }, end: { x: 270, y }, thickness: 0.7 });
+    page.drawText("Signature", { x: 50, y: y - 10, size: 7 });
+    const field = doc.getForm().createTextField(id);
+    field.addToPage(page, { x: 50, y, width: 220, height: 20, borderWidth: 0 });
+    if (id === "SellerSignature") field.setText("Already completed");
+    if (id === "OwnerSignature") field.enableReadOnly();
+  }
+  const { spots } = await readForm(await doc.save());
+  assert.deepEqual(spots.filter(spot => !spot.suggested).map(spot => spot.field), ["BuyerSignature"]);
+});
+
+test("drawing on one copy of a repeated widget preserves other pages, including in merged packets", async () => {
+  const doc = await PDFDocument.create();
+  const field = doc.getForm().createTextField("Name");
+  const pages = [doc.addPage(), doc.addPage()];
+  for (const page of pages) field.addToPage(page, { x: 50, y: 400, width: 220, height: 20 });
+  field.setText("Existing name");
+  // The page reference is optional. Membership of the page's annotation
+  // array is what determines which widgets are actually visible there.
+  for (const widget of field.acroField.getWidgets()) widget.dict.delete(PDFName.of("P"));
+  const original = await doc.save();
+  const merged = await mergeForms([original, original]);
+  for (const bytes of [original, merged]) {
+    const stamped = await fillForm(bytes, [{ kind: "text", text: "New name", page: 1, x: 50, y: 400, w: 220, h: 20 }]);
+    const result = await PDFDocument.load(stamped);
+    const counts = result.getPages().map(page => page.node.Annots()?.size() ?? 0);
+    assert.deepEqual(counts, bytes === original ? [0, 1] : [0, 1, 1, 1]);
+    if (bytes === original) {
+      const saved = result.getForm().getTextField("Name");
+      assert.equal(saved.acroField.getWidgets().length, 1);
+      assert.equal(saved.getText(), "Existing name");
+    }
+  }
+});
 
 test("a fillable form's signature, initials and date fields are taken by name, and filled fields left alone", async () => {
   const { spots } = await readForm(await fillableForm());
@@ -19,6 +119,24 @@ test("a fillable form's signature, initials and date fields are taken by name, a
   assert.ok(Math.abs(sig.w - 220) <= 2 && Math.abs(sig.h - 18) <= 2);
   // No suggested initials: the form has its own.
   assert.equal(spots.some((spot) => spot.suggested), false);
+});
+
+test("fillable fields keep initial deposits separate from initials and accept only valid model suggestions", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage();
+  const names = ["BuyerInitialDeposit", "InitialPayment", "BuyerInitials", "ParaphesDuVendeur", "NomEnLettresMoulees", "Firma"];
+  names.forEach((name, i) => doc.getForm().createTextField(name).addToPage(page, { x: 50, y: 500 - i * 60, width: 140, height: 22 }));
+  const bytes = await doc.save();
+  const fields = async (choice: string, probability: number) => {
+    const { spots } = await readForm(bytes, { decide: async ({ questions }) =>
+      Object.fromEntries(Object.entries(questions).filter(([, q]) => q.instructions.includes('"Firma"')).map(([key]) => [key, { choice, probability }])) });
+    return Object.fromEntries(spots.filter(spot => spot.field).map(spot => [spot.field, spot.kind]));
+  };
+  const found = { BuyerInitials: "initials", ParaphesDuVendeur: "initials", NomEnLettresMoulees: "name" };
+  assert.deepEqual(await fields("signature", 0.98), { ...found, Firma: "signature" });
+  assert.deepEqual(await fields("signature", 0.1), found);
+  assert.deepEqual(await fields("signature", 99), found);
+  assert.deepEqual(await fields("constructor", 1), found);
 });
 
 test("stamping takes away only the fields it draws in, so nothing covers a mark and the filled-in price stays", async () => {
@@ -61,6 +179,29 @@ test("real estate roles and Date / Time labels are recognized, and narrow signat
     { signer: "s2", typedName: "Jo Olson", signedAt: "2026-12-09T18:05:00Z", mark },
   ]);
   assert.equal((await PDFDocument.load(await stamped.save())).getPageCount(), 2);
+});
+
+test("long printed names and narrow signatures stay inside their own fields", async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([300, 300]);
+  const places = [
+    { signer: "s", kind: "signature" as const, page: 1, x: 48, y: 128, w: 35, h: 9 },
+    { signer: "s", kind: "name" as const, page: 1, x: 48, y: 75, w: 110, h: 18 },
+  ];
+  const typedName = "Alexandre Émile Olivier Jean-Pierre Montgomery-Hamilton";
+  const stamped = await stampForm(await doc.save(), places, [{ signer: "s", typedName, signedAt: "2026-12-02T18:00:00Z", mark }]);
+  const bytes = await stamped.save();
+  assert.equal((await readForm(bytes)).pages[0]!.text.trim(), typedName);
+  const ink = grayscale(bytes, 300, 300);
+  const counts = [0, 0];
+  for (let i = 0; i < ink.length; ++i) {
+    if (ink[i]! > 210) continue;
+    const x = i % 300, y = 300 - Math.floor(i / 300);
+    const index = places.findIndex(p => x >= p.x - 1 && x <= p.x + p.w + 1 && y >= p.y - 1 && y <= p.y + p.h + 1);
+    assert.ok(index >= 0, `Unexpected ink at ${x}, ${y}`);
+    counts[index] = counts[index]! + 1;
+  }
+  assert.ok(counts.every(count => count > 15));
 });
 
 test("readForm fails fast on corrupted or unreadable PDFs before spot detection", async () => {

@@ -4,7 +4,10 @@
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { getEventListeners } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -15,8 +18,9 @@ import { holdsProposalReservation } from "@yesdoc/demo/test/proposals-store.ts";
 import { convexTest } from "convex-test";
 import { getFunctionName } from "convex/server";
 
-import { appendLog, canonical, fileSealKey, fingerprint, GENESIS, LogConflict, nextLine, SigningService, VersionConflict } from "@yesdoc/core";
+import { appendLog, canonical, fileSealKey, fingerprint, GENESIS, LogConflict, mailCodeSender, memoryMailer, nextLine, SigningService, VersionConflict } from "@yesdoc/core";
 import { OWNER } from "@yesdoc/demo/src/accounts.ts";
+import { createApp } from "@yesdoc/demo/src/app.ts";
 import { joinPilot, pilotEntries, PILOT_LIMIT } from "@yesdoc/demo/src/pilot.ts";
 import { sampleDoc } from "@yesdoc/demo/src/draft-form.ts";
 import type { Proposal } from "@yesdoc/demo/src/proposals.ts";
@@ -27,6 +31,7 @@ import { holdsUsualPrefs } from "@yesdoc/demo/test/usuals-store.ts";
 import { verifyPdf } from "@yesdoc/verify";
 
 import schema from "../convex/schema.ts";
+import { convexCalls } from "../src/app.ts";
 import { ConvexStore, oneRequest, type ConvexCalls } from "../src/convex-store.ts";
 import { launchReport } from "../src/launch-report.ts";
 
@@ -41,6 +46,36 @@ const modules = {
 const convex = () => convexTest(schema, modules) as unknown as ConvexCalls;
 const fresh = () => new ConvexStore(convex(), KEY);
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+test("a stalled cloud write cannot hold up another request or be replayed on timeout", async (t) => {
+  const order: string[] = [];
+  const calls = convexCalls("http://127.0.0.1:3210", {
+    timeoutMs: 100,
+    fetch: async (_url, init) => {
+      const signal = init?.signal;
+      assert.ok(signal);
+      const id = JSON.parse(String(init.body)).args[0].id;
+      order.push(id);
+      if (id === "slow") {
+        return new Promise<Response>((_, reject) => {
+          const guard = setTimeout(() => reject(new Error("Missing timeout")), 2000);
+          t.after(() => clearTimeout(guard));
+          signal.addEventListener("abort", () => {
+            order.push("timeout");
+            reject(signal.reason);
+          }, { once: true });
+        });
+      }
+      return Response.json({ status: "success", value: true });
+    },
+  });
+  const drafts = new ConvexStore(calls, KEY).drafts();
+  const save = (id: string) => oneRequest(() => drafts.tried(id, {}, "2026-12-11T17:00:00Z", 1));
+  const slow = assert.rejects(save("slow"), { name: "TimeoutError" });
+  assert.equal(await save("other"), true);
+  await slow;
+  assert.deepEqual(order, ["slow", "other", "timeout"]);
+});
 
 test("pilot enrollment is durable and concurrent claims for the last spot cannot overbook it", async () => {
   const backend = convex();
@@ -202,6 +237,29 @@ test("a live draft's page waits until the draft moves, and is told at once when 
   assert.equal(await quick, 3);
   assert.ok(Date.now() - startedAt < 500);
   assert.equal(stopped, true);
+});
+
+test("a synchronous draft notification, a closed socket and an abandoned wait leave no polling or abort handlers", async () => {
+  const controller = new AbortController();
+  let queries = 0, subscriptions = 0, stops = 0;
+  const calls = {
+    ...convex(),
+    query: async () => { queries++; return 4; },
+    onUpdate: (_fn, _args, then) => {
+      subscriptions++;
+      then(3);
+      return () => { stops++; throw new Error("already closed"); };
+    },
+  } satisfies ConvexCalls;
+  const drafts = new ConvexStore(calls, KEY).drafts();
+  assert.equal(await drafts.waitForRev!("d", 2, 5000, controller.signal), 3);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+  controller.abort();
+  assert.equal(await drafts.waitForRev!("d", 2, 5000, controller.signal), 2);
+  assert.deepEqual({ queries, subscriptions, stops }, { queries: 0, subscriptions: 1, stops: 1 });
+  const offline = new ConvexStore({ ...calls, onUpdate: () => { throw new Error("offline"); } }, KEY).drafts();
+  assert.equal(await offline.waitForRev!("d", 2, 5000), 4);
+  assert.equal(queries, 1);
 });
 
 test("an append on a stale head is refused, and of two racing appends one wins", async () => {
@@ -534,4 +592,64 @@ test("paid seal eligibility follows the host's actual owner, never pilot interes
   for (const limit of ["oops", "0", "0.5", "-1", "1000USD"])
     assert.throws(() => sealPolicy({...env, YESDOC_FINAL_SEAL_LIMIT: limit}, docs));
   assert.throws(() => sealPolicy({...env, YESDOC_FINAL_SEAL_START:"2026-02-30"}, docs));
+});
+
+test("provider handoffs can recheck another worker's update without sharing request caches between stores", async () => {
+  const backend = convex();
+  const page = new ConvexStore(backend, KEY);
+  const writer = new ConvexStore(backend, KEY);
+  const other = fresh();
+  const at = new Date("2026-12-10T19:00:00Z");
+  const first = await appendLog(page, "same-id", { kind: "first", at });
+  const unrelated = await appendLog(other, "same-id", { kind: "unrelated", at });
+  await oneRequest(async () => {
+    assert.deepEqual(await page.readLog("same-id"), [first]);
+    assert.deepEqual(await other.readLog("same-id"), [unrelated]);
+    assert.deepEqual(await other.logHead("same-id"), unrelated);
+    const next = await oneRequest(() => appendLog(writer, "same-id", { kind: "changed", at }));
+    assert.deepEqual(await page.logHead("same-id"), first);
+    assert.deepEqual(await page.logHead("same-id", { fresh: true }), next);
+    assert.deepEqual(await page.readLog("same-id"), [first, next]);
+    assert.deepEqual(await other.readLog("same-id"), [unrelated]);
+  });
+});
+
+test("an in-flight cloud invitation stops before emailing a signer removed by another request", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "yesdoc-cloud-mail-"));
+  const server = createServer();
+  t.after(() => {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const publicUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  const backend = convex();
+  const store = new ConvexStore(backend, KEY);
+  const mailer = memoryMailer(), from = "Office <office@example.test>";
+  const now = () => new Date("2026-12-01T18:00:00Z");
+  const signing = { now, sealKey: fileSealKey({ dir }), sender: mailCodeSender(mailer, { from }) };
+  const service = new SigningService({ store, ...signing });
+  const editor = new SigningService({ store: new ConvexStore(backend, KEY), ...signing });
+  const app = createApp({ service, store, docs: store.docIndex(), businessKey: KEY, demo: false, publicUrl, links: { mailer, from }, now });
+  server.on("request", (req, res) => void oneRequest(() => app(req, res)));
+  const post = (path: string, fields: Record<string, string>, cookie = "") =>
+    fetch(publicUrl + path, { method: "POST", redirect: "manual", headers: { cookie }, body: new URLSearchParams(fields) });
+  const login = await post("/business/signin", { key: KEY });
+  assert.equal(login.status, 303);
+  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+  const input = sampleDoc("2026-12-01");
+  input.signers.push({ id: "second", name: "Ron Webb", email: "ron@example.test" });
+  const send = mailer.send.bind(mailer);
+  mailer.send = async letter => {
+    await send(letter);
+    if (mailer.sent.length === 1) {
+      const id = /\/d\/([\w-]{22})/.exec(letter.text)![1]!;
+      await oneRequest(() => editor.revise(id, { ...input, signers: input.signers.slice(0, 1) }, "Only one signer"));
+    }
+  };
+  const sent = await post("/business/new", { json: JSON.stringify(input), send: "1" }, cookie);
+  assert.equal(sent.status, 303);
+  const id = /\/d\/([\w-]{22})/.exec(sent.headers.get("location")!)![1]!;
+  assert.equal((await service.state(id)).rev, 2);
+  assert.deepEqual(mailer.sent.map(letter => letter.to), [input.signers[0]!.email]);
 });

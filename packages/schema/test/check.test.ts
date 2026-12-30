@@ -119,6 +119,10 @@ const refusedByChecker: [string, (doc: any) => void, RegExp][] = [
   ["a range upside down", (d) => (d.parts[2].items[3].qtyRange = { min: 6, max: 1 }), /Swap them/],
   ["two lines of a group on", (d) => (d.parts[2].items[2].on = true), /Only one line of a group/],
   ["a date that does not exist", (d) => (d.date = "2026-02-30"), /real date/],
+  ["an expiry day that rolls into the next month", (d) => (d.expiresAt = "2026-02-30T15:00:00Z"), /ISO timestamp/],
+  ["a permitted quantity that overflows", (d) => (d.parts[2].items[3].qtyRange.max = Number.MAX_SAFE_INTEGER), /too large/],
+  ["a total that overflows only with tax", (d) => (d.parts[2].items[0].unitCents = Number.MAX_SAFE_INTEGER - 1_000_000), /too large/],
+  ["an optional discount that overflows", (d) => (d.parts[2].items[3].unitCents = -Number.MAX_SAFE_INTEGER), /too large/],
   ["two signers with one id", (d) => d.signers.push({ id: "s1", name: "Lee Rivera", email: "lee@example.com" }), /Two signers/],
   ["a when on a line that isn't there", (d) => (d.parts[4].when = { line: "drone" }), /not a line above this part/],
   ["a when on a line below", (d) => (d.parts[0].when = { line: "photos" }), /not a line above this part/],
@@ -306,6 +310,13 @@ test("a form can carry what the sender filled in, and the checker and the schema
   });
   assert.deepEqual(check(doc), []);
   assert.equal(bySchema(doc), true, JSON.stringify(ajv.errors));
+  const display = structuredClone(doc) as Doc;
+  display.form!.coordinates = "display";
+  assert.deepEqual(check(display), []);
+  assert.equal(bySchema(display), true, JSON.stringify(ajv.errors));
+  const invalid = { ...display, form: { ...display.form, coordinates: "sideways" } };
+  assert.ok(check(invalid).some(p => p.at === "form.coordinates"));
+  assert.equal(bySchema(invalid), false);
   (doc as any).form.fills[0].text = "418 Alder Lane\u202E";
   assert.match(check(doc).map((p) => p.problem).join(" "), /characters people can't see/);
 });
@@ -365,6 +376,12 @@ test("signer-fillable text and check places pass both checker and JSON schema, a
   const dupId = structuredClone(doc) as any;
   dupId.form.places[2].id = "lawyer";
   assert.match(check(dupId).map((p) => p.problem).join(" "), /Two form places use the id "lawyer"/);
+  delete dupId.form.places[1].id;
+  dupId.form.places[2].id = "f1";
+  assert.match(check(dupId).map(p => p.problem).join(" "), /Two form places use the id "f1"/);
+  dupId.form.places[1].id = "f2";
+  delete dupId.form.places[2].id;
+  assert.match(check(dupId).map(p => p.problem).join(" "), /Two form places use the id "f2"/);
 });
 
 test("a signer's phone: international form passes both, local form is refused by both", () => {
@@ -374,4 +391,30 @@ test("a signer's phone: international form passes both, local form is refused by
   const local = bad((d) => (d.signers[0].phone = "780-573-9863"));
   assert.ok(check(local).some((p) => /international form/.test(p.problem)));
   assert.equal(bySchema(local), false);
+});
+
+test("full percentage splits conserve every cent, including very large amounts and tied halves", () => {
+  const doc = withSchedule();
+  const part = doc.parts.at(-1) as Extract<Doc["parts"][number], { kind: "schedule" }>;
+  for (const shares of [[5000, 5000], [3000, 7000], [3333, 3333, 3334], [1250, 1250, 2500, 5000]]) {
+    part.steps = shares.map((percent, i) => ({ id: "p" + i, text: "Payment", percent }));
+    part.steps.splice(1, 0, { id: "delivery", text: "Delivery" });
+    for (const total of [0, 1, 2, 3, 5, 1001, 10005, 990005, Number.MAX_SAFE_INTEGER]) {
+      const result = settleSchedule(part, doc, total);
+      assert.equal(result[1]!.cents, undefined);
+      assert.equal(result.reduce((sum, s) => sum + (s.cents ?? 0), 0), total);
+      let through = 0;
+      let percent = 0;
+      for (const step of result) {
+        through += step.cents ?? 0;
+        percent += step.percent ?? 0;
+        assert.equal(through, Number((BigInt(total) * BigInt(percent) + 5000n) / 10000n));
+      }
+      const withRest = { ...part, steps: [...part.steps, { id: "rest", text: "Balance", rest: true as const }] };
+      const expected = [...result.map(step => step.cents), 0];
+      assert.deepEqual(settleSchedule(withRest, doc, total).map(s => s.cents), expected);
+      const paid = { p0: result[0]!.cents! };
+      assert.deepEqual(settleSchedule(withRest, doc, total, {}, undefined, paid).map(s => s.cents), expected);
+    }
+  }
 });

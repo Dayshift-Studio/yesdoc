@@ -144,8 +144,10 @@ test("mail to the owner’s login with a different sender still goes out but can
     signers:[{ id:"s", name:"Owner", email:pilot }],
   });
   await docs.add(docId, ago(3), "one");
+  const page = await (await fetch(base + "/business/d/" + docId, { headers: { cookie } })).text();
+  const mailReview = /name="mailReview" value="([a-f0-9]{64})"/.exec(page)![1]!;
   const response = await fetch(base + "/business/d/" + docId + "/send", {
-    method:"POST", redirect:"manual", headers:{ cookie, origin:base }, body:new URLSearchParams({ rev:"1" }),
+    method:"POST", redirect:"manual", headers:{ cookie, origin:base }, body:new URLSearchParams({ rev:"1", mailReview }),
   });
   assert.equal(response.status, 303);
   assert.match(mailer.sent.at(-1)!.subject, /Self-sign/);

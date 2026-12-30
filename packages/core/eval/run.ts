@@ -32,7 +32,7 @@ const scores: Score[] = [];
 for (const form of made) scores.push(await score(form));
 show(scores);
 const readable = totals(scores.filter((one) => !one.needsEyes && !one.needsModel));
-console.log(`\nBy our own rules, forms in English with text and lines: found ${pct(readable.recall)} of ${readable.expected} places; ${pct(readable.precision)} of what was found is a real place.`);
+console.log(`\nThe built-in rules found ${pct(readable.recall)} of ${readable.expected} places on the text fixtures. Precision was ${pct(readable.precision)}.`);
 
 // With YESDOC_JEV=1 and a key set (TYPESAFE_AI_API_KEY, or AI_GATEWAY_API_KEY), the same forms again with the decision model saying what each line is.
 const decide = decideFromEnv(process.env);

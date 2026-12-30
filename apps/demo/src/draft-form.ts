@@ -5,7 +5,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import { canonical, draftToDoc, type Doc, type DocInput, type Draft, type DraftInput, type Item } from "@yesdoc/core";
+import { canonical, draftToDoc, sha256, type Doc, type DocInput, type Draft, type DraftInput, type Item } from "@yesdoc/core";
 
 import { html, type Html } from "./html.ts";
 
@@ -23,12 +23,14 @@ export const MAX_ROWS = 200;
 
 /** "1,250.50" or "-40" as cents. */
 export function cents(text: string, what: string): number {
-  const clean = text.replace(/[$,\s]/g, "");
-  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(clean);
+  // Check the groups before removing separators. Stripping every comma
+  // would turn a decimal-comma payment of "10,50" into 1,050 dollars.
+  const clean = text.trim().replace(/[\u00a0\u202f]/g, " ");
+  const match = /^(- *\$|\$ *-|-|\$)? *(\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?: \d{3})+)(?:\.(\d{1,2}))?$/.exec(clean);
   if (!match) throw new FormError(`${what} must be an amount like 1250 or 1250.50`);
-  const value = Number(match[2]) * 100 + Number((match[3] ?? "").padEnd(2, "0"));
+  const value = Number(match[2]!.replace(/[ ,]/g, "") + (match[3] ?? "").padEnd(2, "0"));
   if (!Number.isSafeInteger(value)) throw new FormError(`${what} is too large`);
-  return match[1] ? -value : value;
+  return match[1]?.includes("-") ? -value : value;
 }
 
 function whole(text: string, what: string): number {
@@ -59,8 +61,13 @@ export function readDraft(fields: Fields): DraftInput {
     const label = `Line "${text.slice(0, 40)}"`;
     const kind = get(`i${k}_kind`) || "fixed";
     if (kind !== "fixed" && kind !== "optional" && kind !== "choice") throw new FormError(`${label}: pick a kind`);
+    // A row added in the browser has no stored id yet. The same submission
+    // must reconstruct exactly the same document after a lost response.
+    const id = get(`i${k}_id`) || "l" + (fields.sendId && /^[a-f0-9]{32}$/.test(fields.sendId)
+      ? sha256(`line:${fields.sendId}:${k}`).slice(0, 16)
+      : randomBytes(8).toString("hex"));
     const item: Item = {
-      id: get(`i${k}_id`) || `l${randomBytes(4).toString("hex")}`,
+      id,
       text,
       qty: whole(get(`i${k}_qty`) || "1", `${label}: quantity`),
       unitCents: cents(get(`i${k}_price`) || "0", `${label}: price`),
@@ -88,8 +95,8 @@ export function readDraft(fields: Fields): DraftInput {
   }
   if (items.length === 0) throw new FormError("Add at least one line.");
 
-  const tax = /^(\d{1,2})(?:\.(\d{1,2}))?$/.exec(get("tax") || "0");
-  if (!tax) throw new FormError("Tax must be a percentage like 5 or 9.75");
+  const tax = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(get("tax") || "0");
+  if (!tax || Number(tax[0]) > 100) throw new FormError("Tax must be a percentage like 5 or 9.75");
   const notices = (fields.notices ?? "")
     .split("\n")
     .map((line) => line.trim())

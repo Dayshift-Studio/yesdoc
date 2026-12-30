@@ -66,6 +66,11 @@ export function byWords(by: RecordActor | undefined, names: { business: string; 
   return by.drafted ? `${who}, from a draft their AI wrote` : who;
 }
 
+/** Keep the original two decimal places without rounding through a float. */
+function paymentAmount(cents = 0) {
+  return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+}
+
 /** Builds the record from the log. `readDoc` reads a kept draft by its hash. */
 export async function recordOf(docId: string, lines: LogLine[], check: LogCheck, readDoc: (sha: string) => Promise<Doc>, audience: "full" | "shared" = "full"): Promise<AgreementRecord> {
   const privateRequests = new Set<number>();
@@ -197,11 +202,11 @@ export async function recordOf(docId: string, lines: LogLine[], check: LogCheck,
         const how = methodSays(text("method") as PaymentMethod);
         const who = text("source") === "stripe" ? "confirmed by the payment processor" : "recorded by the business";
         const what = text("method") === "trust" ? `Held in trust by ${text("heldBy")}` : `Paid${how ? ` by ${how}` : ""}`;
-        entries.push({ ...base, ...(text("sealed") ? { sealed: text("sealed") } : {}), says: `${what} on step "${text("step")}", ${((num("amountCents") ?? 0) / 100).toFixed(2)} on ${text("paidOn")}, ${who}${text("reference") ? ` (ref. ${text("reference")})` : ""}` });
+        entries.push({ ...base, ...(text("sealed") ? { sealed: text("sealed") } : {}), says: `${what} on step "${text("step")}", ${paymentAmount(num("amountCents"))} on ${text("paidOn")}, ${who}${text("reference") ? ` (ref. ${text("reference")})` : ""}` });
         break;
       }
       case "step.refunded":
-        entries.push({ ...base, says: `Refunded on step "${text("step")}", ${((num("amountCents") ?? 0) / 100).toFixed(2)} on ${text("paidOn")}, ${text("source") === "stripe" ? "confirmed by the payment processor" : "recorded by the business"}` });
+        entries.push({ ...base, says: `Refunded on step "${text("step")}", ${paymentAmount(num("amountCents"))} on ${text("paidOn")}, ${text("source") === "stripe" ? "confirmed by the payment processor" : "recorded by the business"}` });
         break;
       default:
         entries.push({ ...base, says: line.kind });

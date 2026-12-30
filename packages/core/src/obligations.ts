@@ -12,7 +12,7 @@
 // (a line in the log). The rest follows from today's date.
 
 import { paymentSchedule, receivedOnSteps } from "./payment-schedule.ts";
-import { settleTerm, type Answers, type Doc } from "@yesdoc/schema";
+import { answerAt, settleTerm, type Answers, type Doc } from "@yesdoc/schema";
 
 import { money } from "./model.ts";
 
@@ -146,7 +146,7 @@ const dayOf = (date: string) => Date.parse(`${date}T00:00:00Z`);
 export function obligations(
   doc: Doc,
   answers: Answers,
-  o: { totalCents: number; signedOn: string; today: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
+  o: { totalCents: number; signedOn: string; today: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; signedAmounts?: ReadonlyMap<string, number>; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
 ): Obligations {
   let received = o.paidCents;
   const on = (id: string) => (o.payments ?? []).filter((one) => one.step === id);
@@ -163,7 +163,7 @@ export function obligations(
       const term = settleTerm(part, doc, answers, o.signedOn);
       const dated = (id: string, text: string, date: string | undefined) => {
         if (!date) return;
-        const done = o.done?.[id];
+        const done = answerAt(o.done, id);
         const days = Math.round((dayOf(date) - dayOf(o.today)) / DAY);
         steps.push(done ? { id, part: part.id, text, date, status: "done", doneAt: done.at, ...(done.note ? { note: done.note } : {}) } : { id, part: part.id, text, date, status: days < 0 ? "overdue" : days === 0 ? "today" : "upcoming", days });
       };
@@ -173,6 +173,10 @@ export function obligations(
     }
     if (part.kind !== "schedule") continue;
     for (const step of paymentSchedule(part, doc, o.totalCents, answers, history, o.signedOn)) {
+      // Recalculate dates relative to signing, but use the cents on the
+      // actual signed pages even if historical rounding rules differed.
+      const signed = o.signedAmounts?.get(step.id);
+      if (signed !== undefined) step.cents = signed;
       const base = { id: step.id, part: part.id, text: step.text, ...(step.date ? { date: step.date } : {}), ...(step.due ? { due: step.due } : {}) };
       const days = step.date ? Math.round((dayOf(step.date) - dayOf(o.today)) / DAY) : undefined;
       const byDate = days === undefined ? ("open" as const) : days < 0 ? ("overdue" as const) : days === 0 ? ("today" as const) : ("upcoming" as const);
@@ -201,7 +205,7 @@ export function obligations(
           ...(payments.length ? { payments, ...(paidCents ? { paidCents } : {}), ...(heldCents ? { heldCents } : {}), ...(refundedCents ? { refundedCents } : {}) } : {}),
         });
       } else {
-        const done = o.done?.[step.id];
+        const done = answerAt(o.done, step.id);
         steps.push(done ? { ...base, status: "done", doneAt: done.at, ...(done.note ? { note: done.note } : {}) } : { ...base, status: byDate, ...(days !== undefined ? { days } : {}) });
       }
     }

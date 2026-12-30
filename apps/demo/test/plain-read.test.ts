@@ -232,13 +232,16 @@ test("both sides see the same read: the sender's page, the signer's page, and th
 
   // The signer's page has a slot the script fills, and does not wait on the model.
   const page = await (await fetch(`${base}/d/${docId}`, { headers: { accept: "text/html" } })).text();
-  assert.match(page, /id="plain-read" data-src="\/d\/[\w-]{22}\/plain-read\.json" data-who="reader"/);
+  assert.match(page, /id="plain-read" data-src="\/d\/[\w-]{22}\/plain-read\.json\?rev=1" data-who="reader"/);
   assert.match(page, /plain-read\.js/);
   assert.equal(calls.length, 0);
   // Each part has an id a note can point to.
   assert.match(page, /id="t-renewal"/);
 
-  const json = await fetch(`${base}/d/${docId}/plain-read.json`);
+  const stale = await fetch(`${base}/d/${docId}/plain-read.json?rev=2`);
+  assert.equal(stale.status, 409);
+  assert.equal(calls.length, 0, "a different revision's notes are never requested for this page");
+  const json = await fetch(`${base}/d/${docId}/plain-read.json?rev=1`);
   assert.equal(json.status, 200);
   assert.equal(json.headers.get("cache-control"), "private, no-store");
   const read = (await json.json()) as any;

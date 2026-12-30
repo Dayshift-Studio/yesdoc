@@ -37,6 +37,16 @@ test("the library: every block has a unique id, sits in its family, and its part
   }
 });
 
+test("a sketch keeps the cents from a brief and never rescues part of an invalid price", () => {
+  assert.equal(factsOf("Fixed quote $1,250.5 for window repair.").values.price, 125050);
+  assert.equal(factsOf("Flat price 350.99, tax included").values.price, 35099);
+  assert.equal(factsOf("Window washing, $125.9 per visit.").values.rate, 12590);
+  assert.equal(factsOf("Changes at $95.25/hr").values.changeRate, 9525);
+  assert.deepEqual(factsOf("Two plans from $1.5k to $2,700.90.").values.prices, [150000, 270090]);
+  for (const amount of ["$10,50", "$130.999", "$1,2,500", "$1000000000000000000", "$150 hours"])
+    assert.equal(factsOf("Fixed quote " + amount).values.price, undefined, amount);
+});
+
 test("numbers go where the words tie them, and nowhere else", () => {
   const { values, who } = factsOf(BRIEF);
   assert.equal(values.count, 3);

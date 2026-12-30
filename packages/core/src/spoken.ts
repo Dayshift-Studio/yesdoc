@@ -4,7 +4,7 @@
 // code, from the document and the answers, so the numbers a caller hears are
 // the ones on the page. The voice agent reads them; it never works them out.
 
-import { changes, hidden, settleSchedule, type Answers, type Doc, type Item, type Problem } from "@yesdoc/schema";
+import { answerAt, changes, hidden, type Answers, type Doc, type Item, type Problem } from "@yesdoc/schema";
 
 import { previewDoc } from "./parts.ts";
 
@@ -16,10 +16,11 @@ export function spokenMoney(cents: number, currency = "CAD"): string {
   const whole = Math.floor(abs / 100);
   const rest = abs % 100;
   const [one, many] = NAMED[currency] ?? [currency, currency];
-  const head = `${cents < 0 ? "minus " : ""}${whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ${whole === 1 ? one : many}`;
+  const sign = cents < 0 ? "minus " : "";
+  const head = `${sign}${whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ${whole === 1 ? one : many}`;
   if (!rest) return head;
   const small = currency === "GBP" ? (rest === 1 ? "penny" : "pence") : rest === 1 ? "cent" : "cents";
-  return whole ? `${head} and ${rest} ${small}` : `${rest} ${small}`;
+  return whole ? `${head} and ${rest} ${small}` : `${sign}${rest} ${small}`;
 }
 
 /** A written sentence made sayable: no quote marks, money in words. */
@@ -44,10 +45,9 @@ export function sayTotal(doc: Doc, answers: Answers = {}, options: { hasPayments
   const total = `That comes to ${spokenMoney(shown.totalCents, doc.currency)}${doc.tax ? `, with ${doc.tax.label ?? "tax"}` : ""}`;
   // A quoted payment is not necessarily outstanding after a payment or refund.
   if (options.hasPayments) return `${total}. Check the payment history on the agreement for the remaining balance.`;
-  const away = hidden(doc, answers);
-  for (const part of doc.parts) {
-    if (part.kind !== "schedule" || away.has(part.id)) continue;
-    const first = settleSchedule(part, doc, shown.totalCents, answers).find((step) => step.cents !== undefined && step.cents > 0);
+  for (const part of shown.parts) {
+    if (part.kind !== "schedule" || part.hidden) continue;
+    const first = part.steps.find((step) => step.cents !== undefined && step.cents > 0);
     if (first?.cents !== undefined && first.cents < shown.totalCents) return `${total}, and ${spokenMoney(first.cents, doc.currency)} of it is due ${first.due ? lower(first.due) : "first"}.`;
   }
   return `${total}.`;
@@ -81,6 +81,13 @@ export function openItems(doc: Doc, answers: Answers = {}, skipped: string[] = [
   const away = hidden(doc, answers);
   const out: Open[] = [];
   const groupsDone = new Set<string>();
+  const choices = new Map<string, Item[]>();
+  for (const part of doc.parts) if (part.kind === "lines") for (const item of part.items) {
+    if (item.kind !== "choice" || !item.group) continue;
+    const group = choices.get(item.group) ?? [];
+    group.push(item);
+    choices.set(item.group, group);
+  }
   for (const part of doc.parts) {
     if (away.has(part.id) || passed.has(part.id)) continue;
     if (part.kind === "lines") {
@@ -89,8 +96,8 @@ export function openItems(doc: Doc, answers: Answers = {}, skipped: string[] = [
         const kind = item.kind ?? "fixed";
         if (kind === "choice" && item.group && !groupsDone.has(item.group)) {
           groupsDone.add(item.group);
-          if (answers.group?.[item.group] !== undefined || passed.has(item.group)) continue;
-          const lines = part.items.filter((one) => one.kind === "choice" && one.group === item.group);
+          if (answerAt(answers.group, item.group) !== undefined || passed.has(item.group)) continue;
+          const lines = choices.get(item.group)!;
           const start = lines.find((one) => one.on);
           out.push({
             at: item.group,
@@ -98,17 +105,17 @@ export function openItems(doc: Doc, answers: Answers = {}, skipped: string[] = [
             ask: `For ${lower(item.group)}, there's ${or(lines.map((one) => priced(one, doc.currency)))}.${start ? ` It starts on ${plain(start.text).split(":")[0]}.` : ""} Which one?`,
             options: lines.map((one) => ({ id: one.id, say: plain(one.text) })),
           });
-        } else if (kind === "optional" && answers.on?.[item.id] === undefined) {
+        } else if (kind === "optional" && answerAt(answers.on, item.id) === undefined) {
           const each = item.qtyRange ? `${spokenMoney(item.unitCents, doc.currency)} each, from ${item.qtyRange.min} to ${item.qtyRange.max}` : spokenMoney(item.unitCents * item.qty, doc.currency);
           out.push({ at: item.id, answer: "on", ask: `Do you want ${the(lower(plain(item.text)))}, for ${each}?`, optional: true });
-        } else if (item.qtyRange && answers.qty?.[item.id] === undefined && (kind === "fixed" || answers.on?.[item.id] === true)) {
+        } else if (item.qtyRange && answerAt(answers.qty, item.id) === undefined && (kind === "fixed" || answerAt(answers.on, item.id) === true)) {
           out.push({ at: item.id, answer: "qty", ask: `How many ${item.unit ?? `of ${lower(plain(item.text))}`}? Anywhere from ${item.qtyRange.min} to ${item.qtyRange.max}.`, optional: true });
         }
       }
-    } else if (part.kind === "choice" && answers.choice?.[part.id] === undefined) {
+    } else if (part.kind === "choice" && answerAt(answers.choice, part.id) === undefined) {
       out.push({ at: part.id, answer: "choice", ask: `${plain(part.ask)}: ${or(part.options.map((option) => option.text))}?`, options: part.options.map((option) => ({ id: option.id, say: option.text })) });
     } else if (part.kind === "field") {
-      const value = answers.field?.[part.id];
+      const value = answerAt(answers.field, part.id);
       if (value !== undefined && !(typeof value === "string" && value.trim() === "")) continue;
       out.push({ at: part.id, answer: "field", ask: `${part.ask}${part.required === false ? " You can skip this one." : ""}`, ...(part.required === false ? { optional: true as const } : {}) });
     }

@@ -6,21 +6,36 @@ if (form) {
   const error = form.querySelector("[data-update-error]");
   if (manual) manual.hidden = true;
   let latest = 0;
+  let request;
+  const continueButtons = form.querySelectorAll('button[formmethod="post"]');
+  function hold(locked) {
+    for (const button of continueButtons) button.disabled = locked;
+  }
 
-  async function refresh() {
+  async function refresh(affectsTerms = true) {
     const mine = ++latest;
+    request?.abort();
+    const controller = request = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 15000);
+    form.setAttribute("aria-busy", "true");
+    if (affectsTerms) hold(true);
     const query = new URLSearchParams(new FormData(form));
     const url = `${form.action}?${query}`;
     let next;
     try {
-      const response = await fetch(url, { headers: { Accept: "text/html" } });
+      const response = await fetch(url, { signal: request.signal, cache: "no-store", headers: { Accept: "text/html" } });
       if (!response.ok) throw new Error();
       next = new DOMParser().parseFromString(await response.text(), "text/html");
+      if (!next.querySelector("article.paper")) throw new Error("Missing agreement");
     } catch {
       if (mine !== latest) return;
+      hold(true);
       if (error) error.hidden = false;
       if (manual) manual.hidden = false;
       return;
+    } finally {
+      clearTimeout(deadline);
+      if (mine === latest) form.removeAttribute("aria-busy");
     }
     if (mine !== latest) return;
     if (error) error.hidden = true;
@@ -57,6 +72,7 @@ if (form) {
     }
     for (const ask of form.querySelectorAll(".ask[id]"))
       ask.classList.toggle("open", Boolean(next.getElementById(ask.id)?.classList.contains("open")));
+    hold(false);
   }
 
   let timer = 0;
@@ -65,7 +81,13 @@ if (form) {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || input.type !== "number") return;
     clearTimeout(timer);
-    if (input.value === "" || !input.checkValidity()) return;
+    // Discard older results as soon as the value changes, even during
+    // the debounce delay. An emptied optional number also changes terms.
+    latest++;
+    request?.abort();
+    form.removeAttribute("aria-busy");
+    hold(true);
+    if (!input.validity.valid) return;
     timer = setTimeout(refresh, 250);
   });
 
@@ -73,7 +95,9 @@ if (form) {
     clearTimeout(timer);
     const input = event.target;
     if (input instanceof HTMLInputElement && (input.type === "number" || input.type === "date") && input.value !== "" && !input.checkValidity()) return input.reportValidity();
-    refresh();
+    // Text blurs when the signer presses Continue. Disabling that button
+    // during the blur would swallow their click.
+    refresh(input instanceof HTMLInputElement && ["date", "number", "checkbox", "radio"].includes(input.type));
   });
 
   // When a required field is missed, keep it centered in view above the sticky bottom dock.
@@ -94,8 +118,16 @@ if (form) {
   // Prevent accidental double-submits when continuing to sign.
   form.addEventListener("submit", (event) => {
     const submitter = event.submitter;
+    if (submitter?.hasAttribute("data-update")) {
+      event.preventDefault();
+      clearTimeout(timer);
+      refresh();
+      return;
+    }
     if (!(submitter instanceof HTMLButtonElement) || submitter.formMethod !== "post") return;
     if (submitter.disabled) return event.preventDefault();
+    latest++;
+    request?.abort();
     const label = submitter.textContent;
     submitter.dataset.label = label;
     submitter.disabled = true;

@@ -135,6 +135,7 @@ if (resend && signing) {
     status.textContent = "Sending a new code…";
     try {
       const response = await fetch(resend.action, {
+        signal: AbortSignal.timeout(25000),
         method: "POST", headers: { Accept: "application/json" },
         body: new URLSearchParams(new FormData(resend)),
       });

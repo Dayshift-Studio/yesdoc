@@ -304,7 +304,7 @@ async function nothingToSign(): Promise<EvalForm> {
   return { name: "nothing-to-sign", about: "A sheet of lines to fill in with nothing to sign: nothing should be found", bytes: await p.doc.save(), truth: p.truth };
 }
 
-/** A form in French: the lines are found, but our rules don't know the words beside them. */
+/** A French signing block with a nearby address and price to leave alone. */
 async function french(): Promise<EvalForm> {
   const p = await pen();
   p.text("CONTRAT DE COURTAGE", 50, 745, 13, true);
@@ -318,7 +318,7 @@ async function french(): Promise<EvalForm> {
   const w = p.text("Paraphes du vendeur", 380, 36, 7);
   p.box(386 + w, 30, 28, 18);
   p.expect("initials", 386 + w, 30, 28, 18);
-  return { name: "french", about: "A form in French: the lines are found, but only a model knows what \"Fait le\" or \"Paraphes\" mean", bytes: await p.doc.save(), truth: p.truth, needsModel: true };
+  return { name: "french", about: "French signatures, a printed name, signing dates and initials", bytes: await p.doc.save(), truth: p.truth };
 }
 
 /** A scan: the page is a picture, with no text or lines to read. */

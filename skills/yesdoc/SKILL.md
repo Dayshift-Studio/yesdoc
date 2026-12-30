@@ -79,7 +79,7 @@ Content-Type: application/json
 
 - `400` lists problems to fix before trying again.
 - `202` means sender confirmation is pending. Give the sender the next step from the response. No invitation goes to the signer until the sender presses **Send it**. Check `statusUrl` for the agreement's `page` link.
-- `201` means YesDoc created the agreement immediately for the sender's own address. For a test, use only that address, fictional terms and no CC recipients.
+- `201` means YesDoc created the agreement immediately for the sender's own address. For a test, use fictional terms, one signer at that address, no signer phone and no CC recipients.
 - When sent, check `mailed`. True means mail provider acceptance, not inbox delivery. False or null means delivery is incomplete or unconfirmed. Check the existing agreement before resending.
 
 ## Follow it afterwards

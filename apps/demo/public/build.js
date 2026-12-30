@@ -66,7 +66,7 @@ if (box && form) {
       const words = text.value.trim();
       usualPause = setTimeout(async () => {
         try {
-          const response = await fetch(usualAt, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words }) });
+          const response = await fetch(usualAt, { method: "POST", signal: AbortSignal.timeout(15000), headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words }) });
           const found = response.ok ? await response.json() : {};
           if (usualRefused || text.value.trim() !== words) return;
           usualMatched = Boolean(found.usual);
@@ -100,26 +100,27 @@ if (box && form) {
   const toFrame = (message) => frame?.contentWindow?.postMessage(message, location.origin);
   async function readWords(words) {
     if (inFlight) return void (wantedWords = words);
+    if (words === asked) return;
+    asked = words;
     inFlight = true;
     const mine = ++seq;
     try {
-      const response = await fetch(sketchAt, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words }) });
+      const response = await fetch(sketchAt, { method: "POST", signal: AbortSignal.timeout(15000), headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words }) });
       const sketch = response.ok ? await response.json() : null;
+      if (!sketch || !Array.isArray(sketch.sections)) throw new Error("Preview unavailable");
       // The newest reading counts while the person keeps typing on from those
       // words (waiting for them to stop would freeze the page mid-sentence),
       // but not once they've deleted back past it, nor once the message is sent.
-      if (sketching && !usualMatched && mine === seq && sketch && text.value.trim().startsWith(words)) toFrame({ type: "yesdoc:sketch", sketch });
+      if (sketching && !usualMatched && mine === seq && text.value.trim().startsWith(words)) toFrame({ type: "yesdoc:sketch", sketch });
     } catch {
-      // A missed reading: the next pause reads again.
+      // Allow a retry with exactly the same words at the next pause.
+      if (mine === seq) asked = "";
     } finally {
       inFlight = false;
       if (wantedWords !== null) {
         const next = wantedWords;
         wantedWords = null;
-        if (sketching && next !== asked) {
-          asked = next;
-          readWords(next);
-        }
+        if (sketching && text.value.trim().startsWith(next)) readWords(next);
       }
     }
   }
@@ -128,21 +129,18 @@ if (box && form) {
       if (event.origin === location.origin && event.data?.type === "yesdoc:dismiss" && typeof event.data.key === "string") dismissed.add(event.data.key);
     });
     // The first reading wakes the decision model up, so the first real one is quick.
-    text.addEventListener("focus", () => sketching && !asked && fetch(sketchAt, { method: "POST", body: new URLSearchParams({ text: "an agreement" }) }).catch(() => {}), { once: true });
+    text.addEventListener("focus", () => sketching && !asked && fetch(sketchAt, { method: "POST", signal: AbortSignal.timeout(15000), body: new URLSearchParams({ text: "an agreement" }) }).catch(() => {}), { once: true });
     text.addEventListener("input", () => {
       if (!sketching) return;
       clearTimeout(pause);
       const words = text.value.trim();
       if (!words) {
         asked = "";
+        wantedWords = null;
         seq++;
         return toFrame({ type: "yesdoc:sketch", sketch: null });
       }
-      const read = () => {
-        if (words === asked) return;
-        asked = words;
-        readWords(words);
-      };
+      const read = () => readWords(words);
       // Read at the end of each word, and at a pause mid-word. Waiting for a
       // pause alone would leave the page still for as long as they keep typing.
       if (/[\s,.;:!?]$/.test(text.value)) read();
@@ -172,11 +170,16 @@ if (box && form) {
     const thinking = said("theirs thinking", "");
     thinking.querySelector("p").innerHTML = '<span class="dots" aria-label="Working"><i></i><i></i><i></i></span>';
     try {
-      const response = await fetch(form.action, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words, ...usualSaid, ...(sketched ? { sketch: "1", dismissed: [...dismissed].join(",") } : {}) }) });
-      const answer = await response.json().catch(() => ({ error: "Something went wrong. Try again." }));
+      const response = await fetch(form.action, { method: "POST", signal: AbortSignal.timeout(90000), headers: { Accept: "application/json" }, body: new URLSearchParams({ text: words, ...usualSaid, ...(sketched ? { sketch: "1", dismissed: [...dismissed].join(",") } : {}) }) });
+      const answer = await response.json();
+      if (!response.ok || answer.error || typeof answer.reply !== "string") {
+        thinking.remove();
+        said("theirs failed", answer.error || "Check your draft before trying again.");
+        if (!text.value) { text.value = words; grow(); }
+        return;
+      }
       thinking.remove();
-      if (answer.error) said("theirs failed", answer.error);
-      else said("theirs", answer.reply);
+      said("theirs", answer.reply);
       if (typeof answer.title === "string" && answer.title) {
         box.querySelector("#title").textContent = answer.title;
         document.title = `${answer.title} (draft) · yesdoc`;
@@ -190,7 +193,8 @@ if (box && form) {
       }
     } catch {
       thinking.remove();
-      said("theirs failed", "Couldn't reach YesDoc. Check your connection and try again.");
+      said("theirs failed", "Couldn’t confirm the update. Check your draft before trying again.");
+      if (!text.value) { text.value = words; grow(); }
     } finally {
       button.disabled = false;
       text.focus();

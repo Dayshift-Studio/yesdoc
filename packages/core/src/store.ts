@@ -82,8 +82,9 @@ export interface Store {
   commitEvent?(line: LogLine, record: EventRecord): Promise<boolean>;
   /** The whole log of a document, oldest first. */
   readLog(docId: string): Promise<LogLine[]>;
-  /** The newest line, or undefined for an empty log. */
-  logHead(docId: string): Promise<LogLine | undefined>;
+  /** The newest line, or undefined for an empty log. Before an external
+   * action, fresh bypasses request caches and invalidates stale log reads. */
+  logHead(docId: string, options?: { fresh?: boolean }): Promise<LogLine | undefined>;
 
   /** Stores bytes under their SHA-256 (hex) and returns it. */
   putBlob(bytes: Uint8Array): Promise<string>;

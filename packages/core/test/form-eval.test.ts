@@ -20,7 +20,7 @@ test("the forms eval: every place is found, and nothing that is not one", async 
     assert.deepEqual(one.extra.map((spot) => spot.label), [], `${one.name} found places that are not there`);
   }
   const sum = totals(scores);
-  assert.ok(sum.expected >= 90);
+  assert.ok(sum.expected >= 100);
   assert.equal(sum.right, sum.expected);
 });
 
@@ -35,6 +35,23 @@ test("a label says what goes on a line only when it is for a signer", () => {
     ["By:", "signature"],
     ["Witness signature / date", "signature"],
     ["Buyer's Initials", "initials"],
+    ["Initial here", "initials"],
+    ["Initial deposit", undefined],
+    ["Initial payment due", undefined],
+    ["Initial Balance", undefined],
+    ["Initial Date of Occupancy", undefined],
+    ["Paraphes de l’acheteur", "initials"],
+    ["Initiales du vendeur", "initials"],
+    ["Fait le", "date"],
+    ["Signé le", "date"],
+    ["Date de signature", "date"],
+    ["Nom en lettres moulées", "name"],
+    ["L'acheteuse 2", "signature"],
+    ["Témoin", "signature"],
+    ["Date de naissance", undefined],
+    ["Fait à", undefined],
+    ["Adresse de l'acheteur", undefined],
+    ["Nom de la société", undefined],
     ["Date (mm/dd/yyyy)", "date"],
     ["Date signed", "date"],
     ["Print Name of Witness", "name"],
@@ -61,11 +78,10 @@ const french: Decide = async ({ questions }) => {
   return answers;
 };
 
-test("a decision model says what the lines are where our rules can't, and the rules stand where it is unsure or away", async () => {
+test("the rules recognize French signing labels even when the decision model is unsure or unavailable", async () => {
   const form = (await evalForms()).find((one) => one.name === "french")!;
-  // By rule, "Fait le", "Vendeur 2", "Nom en lettres moulees" and the box of "Paraphes" are missed.
   const byRule = await score(form);
-  assert.equal(byRule.right, 2);
+  assert.deepEqual([byRule.right, byRule.expected, byRule.extra.length], [6, 6, 0]);
   assert.equal((await readForm(form.bytes)).decidedBy, "rules");
   const byModel = await score(form, french);
   assert.deepEqual([byModel.right, byModel.expected, byModel.extra.length], [6, 6, 0]);
@@ -74,7 +90,7 @@ test("a decision model says what the lines are where our rules can't, and the ru
   const none = await score(form, async ({ questions }) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "other", probability: 0.97 }])));
   assert.equal(none.right + none.extra.length, 0);
   const doubt = await score(form, async ({ questions }) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "other", probability: 0.9 }])));
-  assert.equal(doubt.right, 2);
+  assert.equal(doubt.right, 6);
   // And it can't turn a signature our rules read into a date, however sure it says it is.
   const swapped = await score(form, async ({ questions }) => Object.fromEntries(Object.keys(questions).map((name) => [name, { choice: "date", probability: 1 }])));
   assert.equal(swapped.wrongKind.filter((wrong) => /Signature du vendeur/.test(wrong.found.label)).length, 0);
@@ -121,6 +137,10 @@ test("Jev is asked through the gateway, only when a host turns it on", async () 
   assert.equal((sent[1]!.init.headers as Record<string, string>).authorization, "Bearer ts");
   assert.equal(JSON.parse(String(sent[1]!.init.body)).model, "jev-latest");
   assert.deepEqual(readAnswer({ answer: "name" }), { choice: "name", probability: 1 });
+  for (const probability of [1.1, -1, NaN, Infinity, "0.95", null]) {
+    assert.equal(readAnswer({ choice: "name", probability }), undefined);
+    assert.equal(readAnswer({ choice: "date", probabilities: { date: probability }, confidence: 1 }), undefined);
+  }
   await assert.rejects(jevDecide({ apiKey: "k", fetch: (async () => new Response("no", { status: 500 })) as typeof fetch })({ state: "", questions: {} }));
 });
 

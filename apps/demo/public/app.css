@@ -573,6 +573,7 @@ body.biz button.fe-page-op:disabled { opacity: .38; cursor: default; }
 .fe-main.fe-preview .fe-sheet { cursor: default; }
 .fe-sheet canvas { display: block; width: 100%; height: auto; pointer-events: none; }
 .fe-blank { display: grid; place-items: center; color: var(--soft); font-size: .85rem; }
+.fe-blank:has(button) { position: relative; z-index: 11; align-content: center; gap: .6rem; background: #fff; cursor: default; }
 
 .fe-place { position: absolute; display: flex; align-items: flex-end; padding: 0 4px; min-height: 15px; border-radius: 3px; font: 600 11px/1.15 var(--sans); box-sizing: border-box; touch-action: none; }
 .fe-place-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }

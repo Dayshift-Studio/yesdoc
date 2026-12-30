@@ -37,6 +37,17 @@ test("the same document has no changes, and moving a part is not one", () => {
   assert.deepEqual(changes(before, { ...before, parts: [...before.parts].reverse() }), []);
 });
 
+test("switching to the displayed PDF coordinates is a reviewable placement change", () => {
+  const form: NonNullable<Doc["form"]> = {
+    pdf: "a".repeat(64),
+    places: [{ signer: "s1", page: 1, kind: "signature", x: 50, y: 40, w: 160, h: 22 }],
+  };
+  const current = { ...before, form };
+  const next: Doc = { ...before, form: { ...form, coordinates: "display" } };
+  assert.deepEqual(check(next), []);
+  assert.deepEqual(changes(current, next).map(c => c.at), ["form"]);
+});
+
 test("changes are told in plain sentences, in reading order, with where they are", () => {
   const after: Doc = structuredClone(before);
   after.title = "Listing proposal, revised";

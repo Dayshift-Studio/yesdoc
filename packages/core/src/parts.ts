@@ -2,12 +2,12 @@
 // proposal in `model.ts` is one arrangement of parts: `draftToDoc` turns it
 // into them, and `freezeDoc` works out the same totals `freeze` does.
 
-import { check, checkAnswers, hidden, unhide, settleLadder, settleTerm, type Answers, type CopyRecipient, type SettledRung, type SettledStep, type SettledTerm, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
+import { answerAt, emptyAnswers, check, checkAnswers, hidden, unhide, settleLadder, settleTerm, type Answers, type CopyRecipient, type SettledRung, type SettledStep, type SettledTerm, type Doc, type Form, type Part, type Problem } from "@yesdoc/schema";
 
 import type { StepPayment } from "./obligations.ts";
 import { paymentSchedule } from "./payment-schedule.ts";
 import { fingerprint } from "./canonical.ts";
-import { linesFor, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
+import { linesFor, lineTotals, PickError, type Draft, type FrozenLine, type Party, type Picks, type Signer } from "./model.ts";
 
 export type { Answers, Change, CopyRecipient, Doc, Form, Part, Problem } from "@yesdoc/schema";
 export { changes, check, hidden, settleSchedule, stepSays, whenSays } from "@yesdoc/schema";
@@ -142,13 +142,15 @@ function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPa
   const keptById = new Map(kept.map((line) => [line.id, line]));
   const leftById = new Map(left.map((line) => [line.id, line]));
 
-  const subtotalCents = kept.reduce((sum, line) => sum + line.cents, 0);
   const taxBps = doc.tax?.bps ?? 0;
-  // Rounded half up to the cent.
-  const taxCents = Math.floor((subtotalCents * taxBps + 5000) / 10000);
-  const totalCents = subtotalCents + taxCents;
+  const { subtotalCents, taxCents, totalCents } = lineTotals(kept, taxBps);
 
   const away = hidden(doc, answers);
+  // A previously entered date whose question is now hidden is absent
+  // from the signed record. It must not set a deadline or refund date.
+  const dates = away.size && answers.field
+    ? { ...answers, field: Object.fromEntries(Object.entries(answers.field).filter(([id]) => !away.has(id))) }
+    : answers;
   const parts = doc.parts.map((part): ShownPart & { hidden?: true } => {
     const drawn = draw(part);
     return away.has(part.id) ? { ...drawn, hidden: true } : drawn;
@@ -168,7 +170,7 @@ function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPa
           left: part.items.flatMap((item) => leftById.get(item.id) ?? []),
         };
       case "choice": {
-        const id = answers.choice?.[part.id] ?? part.picked;
+        const id = answerAt(answers.choice, part.id) ?? part.picked;
         return {
           kind: "choice",
           id: part.id,
@@ -178,18 +180,18 @@ function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPa
         };
       }
       case "field": {
-        const value = answers.field?.[part.id];
+        const value = answerAt(answers.field, part.id);
         const blank = value === undefined || (typeof value === "string" && value.trim() === "");
         return { kind: "field", id: part.id, ask: part.ask, type: part.type, value: blank ? undefined : value };
       }
       case "acknowledge":
-        return { kind: "acknowledge", id: part.id, text: part.text, ticked: answers.ack?.[part.id] === true };
+        return { kind: "acknowledge", id: part.id, text: part.text, ticked: answerAt(answers.ack, part.id) === true };
       case "schedule":
-        return { kind: "schedule", id: part.id, ...(part.title ? { title: part.title } : {}), steps: paymentSchedule(part, doc, totalCents, answers, payments) };
+        return { kind: "schedule", id: part.id, ...(part.title ? { title: part.title } : {}), steps: paymentSchedule(part, doc, totalCents, dates, payments) };
       case "ladder":
-        return { kind: "ladder", id: part.id, ...(part.title ? { title: part.title } : {}), rungs: settleLadder(part, doc, answers) };
+        return { kind: "ladder", id: part.id, ...(part.title ? { title: part.title } : {}), rungs: settleLadder(part, doc, dates) };
       case "term":
-        return { kind: "term", id: part.id, ...(part.title ? { title: part.title } : {}), term: settleTerm(part, doc, answers) };
+        return { kind: "term", id: part.id, ...(part.title ? { title: part.title } : {}), term: settleTerm(part, doc, dates) };
     }
   }
 
@@ -217,15 +219,21 @@ function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPa
   };
 }
 
+/** A required field must still have a visible answer after normalization. */
+function visibleAnswers(answers: Answers): Answers {
+  // What a reader typed keeps only what a person can see (see unseen.ts in @yesdoc/schema).
+  const typed = answers && typeof answers === "object" ? (answers as Answers).field : undefined;
+  if (typed && typeof typed === "object" && !Array.isArray(typed))
+    answers = { ...answers, field: Object.fromEntries(Object.entries(typed).map(([id, v]) => [id, typeof v === "string" ? unhide(v) : v])) };
+  return answers;
+}
+
 /** What the live page shows for these answers, stored nowhere. An answer the
  * sender did not allow is set aside and listed in `problems`, so one bad
  * field does not lose the rest. `todo` lists what is still to answer before
  * the document can be frozen. `doc` must already have passed `check`. */
 export function previewDoc(doc: Doc, answers: Answers = {}, n = 1, payments: readonly StepPayment[] = []): { shown: ShownDoc; answers: Answers; problems: Problem[]; todo: Problem[] } {
-  // What a reader typed keeps only what a person can see (see unseen.ts in @yesdoc/schema).
-  const typed = answers && typeof answers === "object" ? (answers as Answers).field : undefined;
-  if (typed && typeof typed === "object" && !Array.isArray(typed))
-    answers = { ...answers, field: Object.fromEntries(Object.entries(typed).map(([id, v]) => [id, typeof v === "string" ? unhide(v) : v])) };
+  answers = visibleAnswers(answers);
   const problems = checkAnswers(doc, answers);
   const clean: Record<string, Record<string, unknown>> = {};
   if (answers && typeof answers === "object")
@@ -248,6 +256,7 @@ export function previewDoc(doc: Doc, answers: Answers = {}, n = 1, payments: rea
 export function freezeDoc(doc: Doc, answers: Answers, n: number, change?: ChangeOrder, payments: readonly StepPayment[] = []): { frozen: FrozenDoc; fingerprint: string } {
   const wrong = check(doc);
   if (wrong.length) throw new PickError(first(wrong));
+  answers = visibleAnswers(answers);
   const unanswered = checkAnswers(doc, answers, { complete: true });
   if (unanswered.length) throw new PickError(first(unanswered));
   // Complete answers leave no choice open and no acknowledgement unticked.
@@ -259,7 +268,7 @@ export function freezeDoc(doc: Doc, answers: Answers, n: number, change?: Change
 
 /** The answers that gave a frozen version, so "change your choices" starts from them. */
 export function answersOf(doc: Doc, frozen: FrozenDoc): Answers {
-  const answers: Required<Answers> = { on: {}, group: {}, qty: {}, choice: {}, field: {}, ack: {} };
+  const answers = emptyAnswers();
   const byId = new Map(frozen.parts.map((part) => [part.id, part]));
   for (const part of doc.parts) {
     const was = byId.get(part.id);
@@ -276,5 +285,7 @@ export function answersOf(doc: Doc, frozen: FrozenDoc): Answers {
     else if (was.kind === "field" && was.value !== undefined) answers.field[part.id] = was.value;
     else if (was.kind === "acknowledge") answers.ack[part.id] = true;
   }
-  return answers;
+  // Keep the public return value a plain JSON record, including ids
+  // such as "__proto__" that cannot be assigned on a normal object.
+  return Object.fromEntries(Object.entries(answers).map(([kind, values]) => [kind, { ...values }])) as Answers;
 }

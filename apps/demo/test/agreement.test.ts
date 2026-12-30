@@ -4,18 +4,24 @@
 // here, and signing stays on the page.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { PDFDocument, rgb } from "pdf-lib";
+import { degrees, PDFDocument, rgb } from "pdf-lib";
 
 import { fileSealKey, freezeDoc, memoryMailer, mailCodeSender, sampleListingPdf, sha256, SigningService, SqliteStore, stampForm, type DocInput } from "@yesdoc/core";
 
 import { AGREEMENT_HTML, AGREEMENT_URI } from "../src/agreement-view.ts";
-import { createApp } from "../src/app.ts";
+import { createApp, type AppOptions } from "../src/app.ts";
+import { createAssistant } from "../src/assemble.ts";
+import { createPlainReader } from "../src/plain-read.ts";
+import { encodePng } from "../src/png.ts";
+import { verifyPdf } from "@yesdoc/verify";
+import { createSketcher } from "../src/sketch.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { examples } from "../src/examples.ts";
 
@@ -25,7 +31,8 @@ const home = mkdtempSync(join(tmpdir(), "yesdoc-agreement-"));
 test.after(() => rmSync(home, { recursive: true, force: true }));
 const sealKey = fileSealKey({ dir: join(home, "key") });
 
-async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/reader" | "/mcp" = "/mcp/reader") {
+type Features = Pick<AppOptions, "assistant" | "sketcher" | "plainReader">;
+async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/reader" | "/mcp" = "/mcp/reader", features: Features = {}) {
   const store = new SqliteStore(":memory:");
   const mailer = memoryMailer();
   const now = () => new Date("2026-12-01T18:00:00Z");
@@ -34,7 +41,7 @@ async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/rea
   const server: Server = createServer((req, res) => void app(req, res));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const app = createApp({ service, store, docs: memoryDocIndex(), businessKey: KEY, connectorKey: CONNECTOR_KEY, publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
+  const app = createApp({ service, store, ...features, docs: memoryDocIndex(), businessKey: KEY, connectorKey: CONNECTOR_KEY, publicUrl: base, demo: false, links: { mailer, from }, now, log: () => {} });
   t.after(() => server.close());
   const signedIn = await fetch(`${base}/business/signin`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ key: KEY }) });
   const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
@@ -52,7 +59,7 @@ async function start(t: { after(fn: () => unknown): void }, connector: "/mcp/rea
   return { base, cookie, send, rpc, tool, service, mailer };
 }
 
-async function formStudio(t: TestContext) {
+async function studioBrowser(t: TestContext, features: Features = {}) {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -61,7 +68,7 @@ async function formStudio(t: TestContext) {
     t.skip("no browser here");
     return;
   }
-  const { base, cookie, mailer } = await start(t);
+  const { base, cookie, mailer, tool, send, service } = await start(t, "/mcp", features);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ reducedMotion: "reduce" });
@@ -75,9 +82,183 @@ async function formStudio(t: TestContext) {
     if (url === base + "/business/upload/send") sends++;
     return route.continue();
   });
-  await page.goto(base + "/business/upload");
-  return { base, page, mailer, sends: () => sends };
+  return { base, page, cookie, mailer, tool, send, service, sends: () => sends };
 }
+
+async function formStudio(t: TestContext) {
+  const studio = await studioBrowser(t);
+  if (studio) await studio.page.goto(studio.base + "/business/upload");
+  return studio;
+}
+
+test("the live brief can retry the same price after a temporary error and displays the exact cents", async t => {
+  const assistant = createAssistant({ apiKey: "test", fetch: async () => assert.fail("Preview should not submit a message") });
+  const studio = await studioBrowser(t, { assistant, sketcher: createSketcher() });
+  if (!studio) return;
+  const { base, page, cookie, mailer } = studio;
+  const created = await fetch(base + "/business/build", { method: "POST", redirect: "manual", headers: { cookie }, body: new URLSearchParams() });
+  assert.equal(created.status, 303);
+  const at = base + created.headers.get("location");
+  await page.goto(at);
+  const words = "Window repair, fixed quote $1,250.50.";
+  const input = page.locator("#say-text");
+  const preview = page.frameLocator(".studio-window iframe");
+  await preview.locator("[data-sketch]").waitFor({ state: "attached" });
+  let attempts = 0;
+  await page.route(at + "/sketch", (route: any) => {
+    if (new URLSearchParams(route.request().postData()).get("text") === words && ++attempts === 1)
+      return route.fulfill({ status: 503 });
+    return route.continue();
+  });
+  const failed = page.waitForResponse((r: any) => r.url() === at + "/sketch" && r.status() === 503);
+  await input.fill(words);
+  await failed;
+  await input.fill(words + " ");
+  assert.match(await preview.locator(".sk-price").innerText(), /1,250\.50/);
+  assert.equal(attempts, 2);
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("chat keeps unsent words and a slow draft redraw preserves a later edit, including on retry", async t => {
+  const assistant = createAssistant({ apiKey: "test", fetch: async () => Response.json({ choices: [{ message: { content: "I have your note." } }] }) });
+  const studio = await studioBrowser(t, { assistant });
+  if (!studio) return;
+  const { base, page, cookie } = studio;
+  const sample = await fetch(base + "/business/build", { method: "POST", redirect: "manual", headers: { cookie }, body: new URLSearchParams({ sample: "1" }) });
+  assert.equal(sample.status, 303);
+  const at = base + sample.headers.get("location");
+  const draft = base + "/live/" + at.split("/").at(-1);
+  await page.goto(at);
+  const message = page.locator("#say-text");
+  const words = "Use the Friday appointment.";
+  await message.fill(words);
+  await page.route(at + "/say", (route: any) => route.abort(), { times: 1 });
+  await message.press("Enter");
+  await page.locator("#said .failed").waitFor();
+  assert.equal(await message.inputValue(), words);
+  await message.press("Enter");
+  await page.getByText("I have your note.", { exact: true }).waitFor();
+  assert.equal(await message.inputValue(), "");
+
+  const review = page.frameLocator(".studio-window iframe");
+  const staging = review.locator('[name="on.staging"]');
+  const notes = review.locator('[name="field.notes"]');
+  const query = (url: URL) => url.href.startsWith(draft + "?") && url.searchParams.has("picked");
+  const slow = Promise.withResolvers<void>();
+  await page.route(query, async (route: any) => {
+    await slow.promise;
+    await route.continue();
+  }, { times: 1 });
+  const started = page.waitForRequest((request: { url(): string }) => query(new URL(request.url())));
+  try {
+    await staging.check();
+    await started;
+    await notes.fill("Please use the side door.");
+  } finally {
+    slow.resolve();
+  }
+  await review.locator("#amount-staging:not(.off)").waitFor();
+  assert.equal(await notes.inputValue(), "Please use the side door.");
+  assert.equal(await staging.isChecked(), true);
+  await page.route(query, (route: any) => route.fulfill({ status: 503 }), { times: 1 });
+  await staging.uncheck();
+  await review.locator("[data-update-error]").waitFor();
+  await review.locator("[data-update]").click();
+  await review.locator("#amount-staging.off").waitFor();
+  assert.equal(await notes.inputValue(), "Please use the side door.");
+  assert.equal(await staging.isChecked(), false);
+  assert.equal(await review.locator("[data-update-error]").isVisible(), false);
+  await page.route(draft + "/tried", (route: any) => route.abort(), { times: 1 });
+  await staging.check();
+  const save = review.getByRole("button", { name: "Save choices" });
+  await save.waitFor();
+  await save.click();
+  await save.waitFor({ state: "hidden" });
+  const kept = await (await fetch(draft)).text();
+  assert.match(kept, /name="on\.staging" value="1" checked/);
+  assert.match(kept, /Please use the side door/);
+});
+
+test("a stopped microphone drops queued and late speech, and a fresh session starts empty", async t => {
+  const studio = await studioBrowser(t, { sketcher: createSketcher() });
+  if (!studio) return;
+  const { base, page, tool } = studio;
+  const waiting = await fetch(base + "/show");
+  const code = /aria-label="Code ([\d ]{11})"/.exec(await waiting.text())![1]!.replace(/ /g, "");
+  const { draftId } = (await tool("start_draft", { fields: { title: "Window repair" } })).structuredContent;
+  assert.equal((await tool("show_on_screen", { draftId, code })).isError, undefined);
+  const said: string[] = [];
+  await page.route(waiting.url + "/heard", async (route: any) => {
+    said.push(new URLSearchParams(route.request().postData()).get("text")!);
+    await route.fulfill({ json: null });
+  });
+  await page.addInitScript(() => {
+    let unavailable = true;
+    (window as any).SpeechRecognition = class {
+      constructor() {
+        if (unavailable) {
+          unavailable = false;
+          throw new DOMException("Not ready", "NotAllowedError");
+        }
+      }
+      start() { (window as any).ear = this; }
+      abort() { throw new DOMException("Already stopped", "InvalidStateError"); }
+    };
+  });
+  await page.clock.install();
+  await page.goto(waiting.url);
+  const listen = page.locator("#screen-listen");
+  const speak = (text: string) => page.evaluate((text: string) => {
+    (window as any).ear.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: text } }] });
+  }, text);
+  await listen.click();
+  assert.equal(await listen.getAttribute("aria-pressed"), "false");
+  assert.match(await listen.textContent(), /Listen again/);
+  await listen.click();
+  const first = page.waitForResponse(waiting.url + "/heard");
+  await speak("First visit");
+  await first;
+  await speak("Do not send");
+  await listen.click();
+  await speak("Late event");
+  await page.clock.fastForward(2100);
+  assert.equal(await page.locator(".screen-heard-words").textContent(), "");
+  await listen.click();
+  const second = page.waitForResponse(waiting.url + "/heard");
+  await speak("Second visit");
+  await second;
+  assert.deepEqual(said, ["First visit", "Second visit"]);
+  await page.route(waiting.url + ".json", (route: any) => route.fulfill({ status: 404 }));
+  await page.clock.fastForward(5100);
+  await page.getByRole("link", { name: "Open a new screen" }).waitFor();
+  assert.equal(await listen.getAttribute("aria-pressed"), "false");
+});
+
+test("a second submit cannot change a pending button action and plain notes recover from a malformed reply", async t => {
+  const studio = await studioBrowser(t, { plainReader: createPlainReader({ apiKey: "test", fetch: async () => Response.error() }) });
+  if (!studio) return;
+  const { page, base, mailer } = studio;
+  await page.goto(base + "/business/new?form=1&sample=1");
+  const form = page.locator("form.draft");
+  const secondAllowed = await form.evaluate((form: HTMLFormElement) => {
+    form.requestSubmit(form.querySelector<HTMLButtonElement>("button[name=more]")!);
+    return form.dispatchEvent(new SubmitEvent("submit", {
+      submitter: form.querySelector<HTMLButtonElement>("button[name=send]"), bubbles: true, cancelable: true,
+    }));
+  });
+  assert.equal(secondAllowed, false);
+  await page.waitForURL(base + "/business/new");
+  assert.equal(mailer.sent.length, 0);
+  await page.route("**/plain-read.json?rev=1", (route: any) => route.fulfill({ json: {
+    sender: { name: "Dana", notes: [] }, signer: { name: "Sam", notes: [] },
+  } }));
+  await page.route("**/plain-read.json?rev=1", (route: any) => route.fulfill({ json: { sender: {} } }), { times: 1 });
+  await form.locator("button[name=send]").click();
+  await page.waitForURL(/\/business\/d\/[\w-]{22}/);
+  await page.locator("#plain-read").getByRole("button", { name: "Try again" }).click();
+  await page.locator("#plain-read.ready").waitFor();
+  assert.equal(mailer.sent.length, 1);
+});
 
 // The sender and the customer share each baseline in a two-column invoice.
 // Reading in plain text order would put the wrong address into the invitation.
@@ -112,14 +293,24 @@ async function invoiceUpload(signature = true, logo = false) {
   return { name: "export_82953.pdf", mimeType: "application/pdf", buffer: Buffer.from(await doc.save()) };
 }
 
+async function openInvoiceForApproval(page: any, logo = false) {
+  await page.locator('[data-upload] input[type=file]').setInputFiles(await invoiceUpload(false, logo));
+  await page.getByRole("button", { name: /Upload and find signature spots/ }).click();
+  // Rendering the source and reading its contact run independently. Verify
+  // both before changing modes, which hides the original page.
+  await page.locator(".fe-sheet canvas").first().waitFor();
+  await page.locator(".fe-contact").getByText("annette@example.org", { exact: true }).waitFor();
+  const convert = page.getByRole("button", { name: "Create a YesDoc", exact: true });
+  await convert.click();
+  await page.getByRole("button", { name: "Use as signer" }).click();
+  return convert;
+}
+
 test("Form Studio requires approval of the exact embedded logo before sharing it with a proposal", async t => {
   const studio = await formStudio(t);
   if (!studio) return;
   const { page, base, mailer } = studio;
-  await page.locator('[data-upload] input[type=file]').setInputFiles(await invoiceUpload(false, true));
-  await page.getByRole("button", { name: /Upload and find signature spots/ }).click();
-  await page.getByRole("button", { name: "Create a YesDoc" }).click();
-  await page.getByRole("button", { name: "Use as signer" }).click();
+  await openInvoiceForApproval(page, true);
   const branding = page.getByLabel(/Use this PDF.s branding/);
   await branding.check();
   const review = page.getByRole("button", { name: "Review YesDoc" });
@@ -144,8 +335,15 @@ test("Form Studio requires approval of the exact embedded logo before sharing it
   await branding.check();
   assert.equal(await confirm.isChecked(), false);
   await confirm.check();
-  await review.click();
+  const [accepted] = await Promise.all([page.waitForResponse(url), review.click()]);
   await page.waitForURL(/\/business\/proposed\/web-[\w-]{22}$/);
+  const submission = accepted.request().postDataJSON();
+  assert.match(submission.sendId, /^[a-f0-9]{32}$/);
+  const repeat = await page.request.post(url, { headers: { origin: base }, data: submission });
+  assert.equal(repeat.status(), 200);
+  assert.equal(base + (await repeat.json()).url, page.url());
+  const changed = await page.request.post(url, { headers: { origin: base }, data: { ...submission, title: "Changed after review" } });
+  assert.equal(changed.status(), 409);
   const brand = (await page.locator('link[href^="/brand/"]').getAttribute("href")).replace(/\.css$/, "");
   const published = await page.request.get(base + brand + "/logo");
   assert.equal(sha256(await published.body()), logo.sha);
@@ -213,11 +411,7 @@ test("an invoice without a signature line becomes a branded editable YesDoc, nev
   if (!studio) return;
   const { page, base, mailer, sends } = studio;
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('[data-upload] input[type=file]').setInputFiles(await invoiceUpload(false));
-  await page.getByRole("button", { name: /Upload and find signature spots/ }).click();
-  const convert = page.getByRole("button", { name: "Create a YesDoc", exact: true });
-  await convert.click();
-  await page.getByRole("button", { name: "Use as signer" }).click();
+  const convert = await openInvoiceForApproval(page);
   assert.equal(await page.getByLabel("Description 1").inputValue(), "Service call");
   assert.equal(await page.getByLabel("Unit price 1").inputValue(), "180.00");
   assert.match(await page.locator(".fe-native-total").innerText(), /189\.00/);
@@ -285,6 +479,178 @@ test("Form Studio restores the correct filename and PDF after undoing a same-cli
   assert.equal(studio.sends(), 0);
 });
 
+test("a rotated image-only scan can be placed manually, reviewed on a phone, signed and reused as a layout", async t => {
+  const studio = await formStudio(t);
+  if (!studio) return;
+  const { base, page, mailer, service, sends } = studio;
+  const doc = await PDFDocument.create();
+  const raw = doc.addPage([400, 600]);
+  raw.setRotation(degrees(90));
+  const image = await doc.embedPng(encodePng({ w: 2, h: 2, rgba: new Uint8Array(16).fill(255) }));
+  raw.drawImage(image, { x: 0, y: 0, width: 400, height: 600 });
+  const buffer = Buffer.from(await doc.save());
+  await page.locator('[data-upload] input[type=file]').setInputFiles({ name: "Scan.pdf", mimeType: "application/pdf", buffer });
+  await page.getByRole("button", { name: /Upload and find signature spots/ }).click();
+  await page.getByLabel("Signer 1 full name").fill("Sam Park");
+  await page.getByLabel("Signer 1 email").fill("sam@example.test");
+  await page.locator(".fe-sheet canvas").waitFor();
+  assert.equal(await page.locator(".fe-place.placed").count(), 0);
+  const review = page.getByRole("button", { name: "Review and send", exact: true });
+  await review.click();
+  assert.equal(sends(), 0);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  const sheet = page.locator(".fe-sheet");
+  const { width, height } = await sheet.boundingBox();
+  assert.ok(Math.abs(width / height - 1.5) < 0.02);
+  await sheet.click({ position: { x: width * 0.8, y: height * 0.6 } });
+  await review.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Send for signing" }).click();
+  await page.waitForURL("**/business/d/**");
+  const id = /\/d\/([\w-]{22})/.exec(page.url())![1]!;
+  const { form } = (await service.doc(id)).doc;
+  assert.equal(form?.pdf, sha256(buffer));
+  assert.equal(form.coordinates, "display");
+  assert.equal(form.places.length, 1);
+  const place = form.places[0]!;
+  assert.equal(place.kind, "signature");
+  assert.ok(Math.abs(place.x + place.w / 2 - 480) < 2);
+  assert.ok(Math.abs(place.y + place.h / 2 - 160) < 2);
+  assert.equal(mailer.sent.length, 1);
+  const signer = await page.context().browser().newPage({ viewport: { width: 390, height: 844 } });
+  signer.setDefaultTimeout(7000);
+  await signer.goto(base + "/d/" + id);
+  await signer.locator('[data-coordinates="display"] canvas').waitFor();
+  await signer.getByRole("button", { name: "Continue to sign" }).click();
+  await signer.getByRole("button", { name: "Send me a code" }).waitFor();
+  // The frozen review also imports PDF.js. Don't let its late request
+  // consume the error intended for the subsequent code entry page.
+  await signer.locator('[data-coordinates="display"] canvas').waitFor();
+  await signer.route("**/static/pdfjs/pdf.min.mjs", (route: any) => route.abort(), { times: 1 });
+  await signer.getByRole("button", { name: "Send me a code" }).click();
+  const retry = signer.getByRole("button", { name: "Retry preview" });
+  await retry.waitFor();
+  const code = /\b(\d{6})\b/.exec(mailer.sent.at(-1)!.text)![1]!;
+  await signer.getByLabel("Code", { exact: true }).fill(code);
+  await signer.getByLabel("Your full name").fill("Sam Park");
+  await signer.locator('input[name="agree"]').check();
+  const pad = signer.locator("canvas[data-pad]");
+  await pad.scrollIntoViewIfNeeded();
+  const box = await pad.boundingBox();
+  await signer.mouse.move(box.x + 12, box.y + 12);
+  await signer.mouse.down();
+  await signer.mouse.move(box.x + 96, box.y + 36, { steps: 6 });
+  await signer.mouse.up();
+  // Fail once more, after attaching the viewer toolbar. Reopening the
+  // preview must not reset the verification code, consent or signature.
+  await signer.evaluate(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: any[]) {
+      if (this.closest(".form-canvas-wrap")) {
+        HTMLCanvasElement.prototype.getContext = original;
+        throw new Error("Page drawing failed");
+      }
+      return Reflect.apply(original, this, args);
+    } as typeof original;
+  });
+  await retry.click();
+  await retry.waitFor();
+  assert.equal(await signer.locator(".form-toolbar").count(), 0);
+  await retry.click();
+  await signer.locator('[data-coordinates="display"] canvas').waitFor();
+  assert.equal(await signer.locator(".form-toolbar").count(), 1);
+  assert.equal(await signer.getByLabel("Code", { exact: true }).inputValue(), code);
+  assert.equal(await signer.getByLabel("Your full name").inputValue(), "Sam Park");
+  assert.equal(await signer.locator('input[name="agree"]').isChecked(), true);
+  await signer.getByRole("button", { name: "Sign", exact: true }).click();
+  const download = signer.getByRole("link", { name: "Download the sealed PDF" });
+  const pdf = await (await signer.request.get(base + await download.getAttribute("href"))).body();
+  assert.equal((await verifyPdf(pdf)).status, "intact");
+  const bitmap = execFileSync("pdftoppm", ["-singlefile", "-gray", "-r", "72", "-"], { input: pdf, stdio: "pipe", cwd: tmpdir(), timeout: 15_000 });
+  const header = Buffer.from("P5\n600 400\n255\n");
+  assert.ok(bitmap.subarray(0, header.length).equals(header));
+  const pixels = bitmap.subarray(header.length);
+  const ink = [...pixels.keys()].filter(i => pixels[i]! < 200);
+  assert.ok(ink.length > 50);
+  assert.ok(ink.every(i => Math.abs(i % 600 - 480) <= 88 && Math.abs(Math.floor(i / 600) - 240) <= 15));
+  assert.deepEqual(Buffer.from(await service.formPdf(form.pdf)), buffer);
+  const seed = await (await page.request.get(base + "/business/upload/doc/" + id + "?mode=from",
+    { headers: { "X-YesDoc-Layout": "display" } })).json();
+  assert.deepEqual(seed.places, form.places);
+  assert.equal(seed.pages[0].width, 600);
+  assert.equal(seed.pages[0].height, 400);
+  assert.doesNotMatch(JSON.stringify(seed), /Sam Park|sam@example|Scan\.pdf/);
+});
+
+test("a full 60-page packet bounds preview memory and honors a jump requested before page 60 loads", async t => {
+  const studio = await studioBrowser(t);
+  if (!studio) return;
+  const { service, page, base } = studio;
+  const doc = await PDFDocument.create();
+  for (let i = 1; i <= 60; i++) doc.addPage([612, 792]).drawText("Page " + i, { x: 50, y: 740 });
+  const { pdf } = await service.upload(await doc.save());
+  const { docId } = await service.create({
+    yesdoc: 1, title: "Work order and exhibits", date: "2026-12-01", currency: "CAD",
+    from: { name: "Lee Repairs" }, to: { name: "Jo Park" },
+    parts: [{ kind: "text", id: "work", text: "Approve the attached work order." }],
+    signers: [{ id: "jo", name: "Jo Park", email: "jo@example.test" }],
+    form: { pdf, places: [{ signer: "jo", kind: "signature", page: 60, x: 306, y: 100, w: 120, h: 30 }] },
+  });
+  const signer = await page.context().browser().newPage({ deviceScaleFactor: 2, reducedMotion: "reduce" });
+  await signer.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const guide = document.querySelector<HTMLButtonElement>(".form-guide-btn:not(.quiet)");
+      if (!guide) return;
+      observer.disconnect();
+      guide.click();
+      document.body.dataset.jump = document.querySelector(".form-count")?.textContent ?? "";
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await signer.goto(base + "/d/" + docId);
+  await signer.locator(".form-sheet:last-child .form-spot-focus").waitFor({ timeout: 15000 });
+  assert.match(await signer.locator("body").getAttribute("data-jump"), /Loading page 60/);
+  assert.equal(await signer.locator(".form-count").textContent(), "60 pages");
+  assert.equal(await signer.locator("[data-form] canvas").count(), 60);
+  const pixels = await signer.locator("[data-form] canvas").evaluateAll((canvases: HTMLCanvasElement[]) =>
+    canvases.reduce((sum, c) => sum + c.width * c.height, 0));
+  assert.ok(pixels > 0 && pixels <= 32_000_000);
+  assert.equal(await signer.locator(".form-spot-focus").evaluate((spot: HTMLElement) => spot.style.left), "50%");
+});
+
+test("Form Studio retries an unavailable PDF preview without losing recipients or placements", async t => {
+  const studio = await formStudio(t);
+  if (!studio) return;
+  const { page, mailer, sends } = studio;
+  await page.route("**/form/*.pdf", (route: any) => route.abort(), { times: 1 });
+  await page.getByRole("button", { name: "Try a sample listing agreement" }).click();
+  const retry = page.getByRole("button", { name: "Retry preview" }).first();
+  await retry.waitFor();
+  for (const [index, name, email] of [[1, "Pat Olson", "pat@example.com"], [2, "Jo Olson", "jo@example.com"]] as const) {
+    await page.getByLabel(`Signer ${index} full name`).fill(name);
+    await page.getByLabel(`Signer ${index} email`).fill(email);
+  }
+  const positions = () => page.locator(".fe-place.placed").evaluateAll((spots: HTMLElement[]) =>
+    spots.map(({ style }) => [style.left, style.bottom, style.width, style.height]));
+  const original = await positions();
+  assert.ok(original.length > 0);
+  const review = page.getByRole("button", { name: "Review and send", exact: true });
+  await review.click();
+  assert.match(await page.getByRole("alert").filter({ hasText: /Retry the unavailable/ }).innerText(), /preview/);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  await retry.click();
+  await page.locator(".fe-page:not(.shut) .fe-blank").first().waitFor({ state: "hidden" });
+  assert.ok(await page.locator(".fe-sheet canvas").count() > 0);
+  assert.deepEqual(await positions(), original);
+  await review.click();
+  const dialog = page.getByRole("dialog", { name: "Review before sending" });
+  const summary = await dialog.innerText();
+  for (const recipient of ["Pat Olson", "pat@example.com", "Jo Olson", "jo@example.com"])
+    assert.ok(summary.includes(recipient), recipient);
+  await dialog.getByRole("button", { name: "Go back" }).click();
+  assert.equal(sends(), 0);
+  assert.equal(mailer.sent.length, 0);
+});
+
 test("Form Studio confirms unassigned spots before sending and reuses only the layout for a new client", async (t) => {
   const studio = await formStudio(t);
   if (!studio) return;
@@ -337,9 +703,24 @@ test("Form Studio confirms unassigned spots before sending and reuses only the l
   const confirm = dialog.getByRole("button", { name: "Send for signing" });
   const leaveBlank = dialog.getByRole("checkbox", { name: /Leave (?:this spot|these spots) blank/ });
   assert.ok(await confirm.isDisabled());
+  // The provider accepted both invitations but the browser lost the
+  // response. Reconfirming from this editor should open the saved record.
+  let saved: string | undefined;
+  await page.route("**/business/upload/send", async (route: any) => {
+    const response = await route.fetch();
+    saved = (await response.json()).docId;
+    await route.abort();
+  }, { times: 1 });
+  await leaveBlank.check();
+  await confirm.click();
+  await page.getByText(/Couldn’t confirm the result/).waitFor();
+  assert.ok(saved);
+  assert.equal(mailer.sent.length, 2);
+  await review.click();
   await leaveBlank.check();
   await confirm.click();
   await page.waitForURL(/\/business\/d\/[\w-]{22}/);
+  assert.equal(new URL(page.url()).pathname, "/business/d/" + saved);
   await page.getByRole("heading", { name: "The form they sign" }).waitFor();
   assert.equal(sends(), 1);
   assert.deepEqual(mailer.sent.map((mail) => mail.to).sort(), ["jo@example.com", "pat@example.com"]);
@@ -377,7 +758,13 @@ test("Form Studio confirms unassigned spots before sending and reuses only the l
     }
     assert.deepEqual(await layout(), before, reason);
   };
-  await page.getByRole("button", { name: "Remove page 1" }).click();
+  await page.route(studio.base + "/business/upload/pages", (route: any) => route.fulfill({ json: { pageCount: 1 } }), { times: 1 });
+  const removePage = page.getByRole("button", { name: "Remove page 1" });
+  await removePage.click();
+  await page.getByText(/Couldn’t verify every page/).waitFor();
+  assert.equal(await page.locator(".fe-page").count(), 2);
+  assert.deepEqual(await layout(), original);
+  await removePage.click();
   await page.locator(".fe-page").nth(1).waitFor({ state: "detached" });
   await keepFields("a saved two-page layout cannot replace the remaining page's fields");
   await page.getByRole("button", { name: "Undo" }).click();
@@ -431,6 +818,7 @@ test("on a phone, changes update the terms, a failed refresh can be retried, and
   await date.blur();
   const retry = page.getByRole("button", { name: "Refresh agreement" });
   await retry.waitFor();
+  assert.ok(await page.getByRole("button", { name: "Continue to sign" }).isDisabled());
   assert.equal(await date.inputValue(), "2027-07-14");
   await page.unroute(refreshUrl);
   await retry.click();
@@ -983,6 +1371,107 @@ test("a second signer can finish a legacy change with the exact schedule the fir
   assert.equal(started.structuredContent.ok, true);
   assert.equal(started.structuredContent.signing.n, 2);
   assert.equal(started.structuredContent.signing.signers[0].id, "s2");
+});
+
+test("a chat card switching agreements drops late previews, signing permission and pending signing errors", async t => {
+  const studio = await studioBrowser(t);
+  if (!studio) return;
+  const { send, base, page, mailer } = studio;
+  const open = async (title: string) => {
+    const link = base + "/d/" + await send({ ...booking(), title });
+    const reply = await page.request.post(base + "/mcp/reader", { data: {
+      jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "try_answers", arguments: { link, answers: ANSWERED } },
+    } });
+    return (await reply.json()).result;
+  };
+  const first = await open("First booking");
+  const second = await open("Second booking");
+  const invited = mailer.sent.length;
+  await page.route("**/mcp/reader", (route: any) => route.abort());
+  await page.evaluate((initial: any) => {
+    const host = window as any;
+    host.openai = {
+      toolOutput: initial.structuredContent,
+      toolResponseMetadata: initial._meta,
+      callTool: (name: string) => new Promise((resolve, reject) => { host.pending = { name, resolve, reject }; }),
+    };
+    host.show = (next: any) => {
+      host.openai.toolOutput = next.structuredContent;
+      host.openai.toolResponseMetadata = next._meta;
+      window.dispatchEvent(new Event("openai:set_globals"));
+    };
+  }, first);
+  await page.setContent(AGREEMENT_HTML);
+  await page.locator('input[name="on.album"]').check();
+  await page.waitForFunction(() => (window as any).pending?.name === "try_answers");
+  await page.evaluate(async ({ previous, next }: any) => {
+    const host = window as any;
+    host.show({ structuredContent: next.structuredContent });
+    host.pending.resolve(previous);
+    await new Promise(requestAnimationFrame);
+  }, { previous: first, next: second });
+  assert.equal(await page.locator("h1").innerText(), "Second booking");
+  const sign = page.getByRole("button", { name: "Sign here" });
+  assert.equal(await sign.count(), 0);
+  await page.evaluate((next: any) => (window as any).show(next), second);
+  await page.locator('input[name="ack.ack-cancel"]').check();
+  await sign.click();
+  await page.waitForFunction(() => (window as any).pending?.name === "card_start_signing");
+  await page.evaluate(async (next: any) => {
+    const host = window as any;
+    host.show(next);
+    host.pending.reject(new Error("Previous request failed"));
+    await new Promise(requestAnimationFrame);
+  }, first);
+  assert.equal(await page.locator("h1").innerText(), "First booking");
+  assert.equal(await page.locator('input[name="ack.ack-cancel"]').isChecked(), false);
+  assert.equal(await page.locator("#root").getAttribute("aria-busy"), "false");
+  assert.doesNotMatch(await page.locator("#root").innerText(), /That did not work/);
+  assert.equal(mailer.sent.length, invited);
+});
+
+test("custom ids leave consent unticked in both the card and page, and preserve the exact answer", async t => {
+  const studio = await studioBrowser(t);
+  if (!studio) return;
+  const { send, base, page, service } = studio;
+  const doc = booking();
+  doc.parts = [
+    { kind: "lines", id: "work", items: [
+      { id: "basic", kind: "choice", group: "toString", text: "Basic", features: ["One print"], qty: 1, unitCents: 1000 },
+      { id: "pair", kind: "choice", group: "toString", text: "Pair", features: ["Two prints"], qty: 1, unitCents: 1800 },
+    ] },
+    { kind: "field", type: "text", id: "__proto__", ask: "Delivery location" },
+    { kind: "acknowledge", id: "constructor", text: "I have read the delivery terms." },
+  ];
+  const id = await send(doc);
+  const link = base + "/d/" + id;
+  const reply = await page.request.post(base + "/mcp/reader", {
+    data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+      name: "try_answers", arguments: { link, answers: { field: { ["__proto__"]: "Shop" } } },
+    } },
+  });
+  const { result } = await reply.json();
+  await page.evaluate((out: any) => {
+    (window as any).openai = { toolOutput: out.structuredContent, toolResponseMetadata: out._meta };
+  }, result);
+  await page.setContent(AGREEMENT_HTML);
+  const consent = page.locator('input[name="ack.constructor"]');
+  assert.equal(await consent.isChecked(), false);
+  assert.equal(await page.getByRole("button", { name: "Sign here" }).isDisabled(), true);
+  await consent.check();
+  assert.equal(await page.getByRole("button", { name: "Sign here" }).isEnabled(), true);
+
+  await page.goto(link + "?picked=1");
+  assert.equal(await consent.isChecked(), false);
+  const field = page.locator('[name="field.__proto__"]');
+  assert.equal(await field.inputValue(), "");
+  await field.fill("Main office");
+  await consent.check();
+  await page.getByRole("button", { name: "Continue to sign" }).click();
+  await page.getByRole("button", { name: "Send me a code" }).waitFor();
+  const frozen = await service.version(id, 1);
+  const saved = frozen.parts.find(p => p.kind === "field");
+  assert.ok(saved?.kind === "field" && saved.value === "Main office");
 });
 
 test("in a browser, a second signer reviews the first signer's frozen terms and signs them in the card", async (t) => {

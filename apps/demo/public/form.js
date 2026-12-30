@@ -5,11 +5,31 @@
 const holder = document.querySelector("[data-form]");
 if (holder) {
   const say = (text) => holder.replaceChildren(Object.assign(document.createElement("p"), { className: "form-loading", textContent: text }));
-  say("Loading the form…");
-  (async () => {
-    const lib = await import("/static/pdfjs/pdf.min.mjs");
-    lib.GlobalWorkerOptions.workerSrc = "/static/pdfjs/pdf.worker.min.mjs";
-    const doc = await lib.getDocument({ url: holder.dataset.form, isEvalSupported: false, enableXfa: false }).promise;
+  let attempt = 0;
+  async function showForm() {
+    say("Loading the form…");
+    const events = new AbortController();
+    let doc;
+    try {
+      const { openPdf } = await import("./pdf-preview.js" + (attempt ? "?retry=" + attempt : ""));
+      doc = await openPdf(holder.dataset.form);
+      await draw(doc, events.signal);
+    } catch {
+      events.abort();
+      attempt++;
+      say("The form couldn't be drawn here. You can also use the PDF link below.");
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "quiet small";
+      retry.textContent = "Retry preview";
+      retry.addEventListener("click", showForm, { once: true });
+      holder.append(retry);
+    } finally {
+      void doc?.destroy();
+    }
+  }
+
+  async function draw(doc, signal) {
     const markPages = (holder.dataset.markPages || "")
       .split(",")
       .map((v) => Number(v.trim()))
@@ -28,9 +48,20 @@ if (holder) {
     const KIND_LABELS = { signature: "Signature", initials: "Initials", date: "Date", name: "Name", text: "Fill in", check: "Checkbox" };
     const overlayInputs = new Map();
 
-    holder.replaceChildren();
     const pageEls = new Map();
     const pageBoxes = new Map();
+    let pending;
+    let count;
+    const pageCount = doc.numPages + (doc.numPages === 1 ? " page" : " pages");
+    function waitForPage(target) {
+      pending = target;
+      if (count) count.textContent = pending ? "Loading page " + pending.page + "…" : pageCount;
+    }
+    function jump(page) {
+      const target = pageEls.get(page);
+      waitForPage(target ? undefined : { page });
+      target?.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
+    }
 
     // Quick-jump toolbar (and guided spot walkthrough on unsigned signer views).
     const needsBar = doc.numPages > 1 || allPlaces.length > 0;
@@ -89,6 +120,7 @@ if (holder) {
     function focusSpot(index) {
       const list = filteredPlaces();
       if (!list.length) return;
+      waitForPage();
       if (index >= list.length) {
         clearFocus();
         guideIdx = -1;
@@ -100,28 +132,27 @@ if (holder) {
         }
         return;
       }
-      guideIdx = Math.max(0, index);
-      const spot = list[guideIdx];
+      const spot = list[Math.max(0, index)];
       const info = pageBoxes.get(spot.page);
+      if (!info) return waitForPage({ page: spot.page, index });
+      guideIdx = Math.max(0, index);
       clearFocus();
-      if (info) {
-        const ring = document.createElement("div");
-        ring.className = `form-spot-focus c${spot.colorIdx ?? 0}`;
-        ring.style.left = `${(spot.x / info.width) * 100}%`;
-        ring.style.bottom = `${(spot.y / info.height) * 100}%`;
-        ring.style.width = `${(spot.w / info.width) * 100}%`;
-        ring.style.height = `${Math.max((spot.h / info.height) * 100, 1.8)}%`;
-        const tag = document.createElement("span");
-        tag.className = "form-spot-tag";
-        const desc = spot.label || KIND_LABELS[spot.kind] || spot.kind;
-        tag.textContent = `${spot.name} · ${desc} (${guideIdx + 1}/${list.length})`;
-        ring.append(tag);
-        info.canvasWrap.append(ring);
-        focusNode = ring;
-        ring.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "center" });
-        const overlay = spot.key ? overlayInputs.get(spot.key) : undefined;
-        if (overlay instanceof HTMLElement) overlay.focus({ preventScroll: true });
-      }
+      const ring = document.createElement("div");
+      ring.className = `form-spot-focus c${spot.colorIdx ?? 0}`;
+      ring.style.left = `${(spot.x / info.width) * 100}%`;
+      ring.style.bottom = `${(spot.y / info.height) * 100}%`;
+      ring.style.width = `${(spot.w / info.width) * 100}%`;
+      ring.style.height = `${Math.max((spot.h / info.height) * 100, 1.8)}%`;
+      const tag = document.createElement("span");
+      tag.className = "form-spot-tag";
+      const desc = spot.label || KIND_LABELS[spot.kind] || spot.kind;
+      tag.textContent = `${spot.name} · ${desc} (${guideIdx + 1}/${list.length})`;
+      ring.append(tag);
+      info.canvasWrap.append(ring);
+      focusNode = ring;
+      ring.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "center" });
+      const overlay = spot.key ? overlayInputs.get(spot.key) : undefined;
+      if (overlay instanceof HTMLElement) overlay.focus({ preventScroll: true });
       syncGuideButtons();
     }
 
@@ -131,9 +162,10 @@ if (holder) {
 
       const left = document.createElement("div");
       left.className = "form-toolbar-left";
-      const count = document.createElement("span");
+      count = document.createElement("span");
       count.className = "form-count";
-      count.textContent = `${doc.numPages} ${doc.numPages === 1 ? "page" : "pages"}`;
+      count.setAttribute("aria-live", "polite");
+      count.textContent = pageCount;
       left.append(count);
 
       const jumpTargets = doc.numPages > 1 ? markPages.map((p) => ({ page: p, label: `Page ${p}` })) : [];
@@ -150,11 +182,7 @@ if (holder) {
           btn.type = "button";
           btn.className = "form-jump";
           btn.textContent = item.label;
-          btn.addEventListener("click", () => {
-            const target = pageEls.get(item.page);
-            if (!target) return;
-            target.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
-          });
+          btn.addEventListener("click", () => jump(item.page));
           jumps.append(btn);
         }
         left.append(jumps);
@@ -181,15 +209,17 @@ if (holder) {
       }
 
       holder.before(bar);
+      signal.addEventListener("abort", () => bar.remove(), { once: true });
     }
 
     for (const radio of signerRadios) {
       radio.addEventListener("change", () => {
         activeSigner = readActiveSigner();
+        waitForPage();
         guideIdx = -1;
         clearFocus();
         syncGuideButtons();
-      });
+      }, { signal });
     }
 
     // Wire "Page N" locate buttons inside the signer fields checklist to jump directly to the field on the PDF.
@@ -199,16 +229,26 @@ if (holder) {
         const list = filteredPlaces();
         const idx = list.findIndex((p) => p.key === key);
         if (idx >= 0) focusSpot(idx);
-      });
+      }, { signal });
     }
 
     const width = Math.max(holder.clientWidth - 24, 280);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const interactiveSigner = holder.dataset.activeSigner || "";
     for (let n = 1; n <= doc.numPages; n += 1) {
       const page = await doc.getPage(n);
-      const base = page.getViewport({ scale: 1 });
-      const view = page.getViewport({ scale: (width / base.width) * dpr });
+      const unit = page.userUnit || 1;
+      const base = page.getViewport({ scale: 1 / unit });
+      const view = doc.viewport(page, width);
+      // A previously saved layout used the unrotated PDF crop box. Only
+      // convert the on-screen guidance, leaving the saved positions alone.
+      if (page.rotate && holder.dataset.coordinates !== "display") {
+        const [left, bottom] = page.view;
+        for (const p of allPlaces.filter(p => p.page === n)) {
+          const x = left + p.x, y = bottom + p.y;
+          const [a, b, c, d] = base.convertToViewportRectangle([x, y, x + p.w, y + p.h]);
+          Object.assign(p, { x: Math.min(a, c), y: base.height - Math.max(b, d), w: Math.abs(c - a), h: Math.abs(d - b) });
+        }
+      }
       const wrap = document.createElement("figure");
       wrap.className = "form-sheet";
       const canvasWrap = document.createElement("div");
@@ -223,10 +263,12 @@ if (holder) {
       const suffix = isSigned && n === doc.numPages ? " · signing certificate" : markPages.includes(n) ? " · signed here" : "";
       cap.textContent = `Page ${n} of ${doc.numPages}${suffix}`;
       wrap.append(canvasWrap, cap);
-      holder.append(wrap);
+      await doc.render(page, canvas, view);
+      page.cleanup();
+      if (n === 1) holder.replaceChildren(wrap);
+      else holder.append(wrap);
       pageEls.set(n, wrap);
       pageBoxes.set(n, { canvasWrap, width: base.width, height: base.height });
-      await page.render({ canvasContext: canvas.getContext("2d"), viewport: view }).promise;
 
       // Mount live interactive text & checkbox overlays right on the PDF for the active signer, two-way synced with #sign-form.
       if (interactiveSigner && !isSigned) {
@@ -253,7 +295,7 @@ if (holder) {
             linked.addEventListener("input", () => {
               input.value = linked.value;
               input.classList.toggle("filled", input.value.trim().length > 0);
-            });
+            }, { signal });
             input.classList.toggle("filled", input.value.trim().length > 0);
           } else {
             input.checked = linked.checked;
@@ -262,12 +304,17 @@ if (holder) {
             });
             linked.addEventListener("change", () => {
               input.checked = linked.checked;
-            });
+            }, { signal });
           }
           canvasWrap.append(input);
           overlayInputs.set(p.key, input);
         }
       }
+      if (pending?.page === n) {
+        if (pending.index === undefined) jump(n);
+        else focusSpot(pending.index);
+      }
     }
-  })().catch(() => say("The form couldn't be drawn here. Use “Open the form (PDF)” below."));
+  }
+  void showForm();
 }

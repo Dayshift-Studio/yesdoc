@@ -20,7 +20,7 @@ export function copyRecipients(frozen: FrozenDoc) {
   });
 }
 
-async function history(store: Store, docId: string) {
+export async function copyHistory(store: Store, docId: string) {
   const lines = await store.readLog(register(docId));
   if (!checkLog(lines).ok) throw Error("Signed copy history unavailable");
   return lines;
@@ -62,7 +62,7 @@ export async function copyAction(store: Store, service: SigningService, docId: s
   const signer = copyRecipients(frozen).find(p => p.slot === fields.get("slot") && p.role === "Signer");
   if (!signer) return invalid;
   const copy = { n: node.n, slot: signer.slot, sealed: node.sealed };
-  const lines = await history(store, docId);
+  const lines = await copyHistory(store, docId);
   const prior = forCopy(lines, copy);
   const id = register(docId);
   const at = now();
@@ -120,7 +120,7 @@ export async function copyPanel(store: Store, service: SigningService, state: Do
   const signed = versions(state);
   const node = signed.find(v => String(v.n) === selected) ?? signed[0]!;
   const frozen = node.n === current.n ? current : await service.version(state.docId, node.n);
-  const lines = await history(store, state.docId);
+  const lines = await copyHistory(store, state.docId);
   const path = "/business/d/" + state.docId;
   const rows = copyRecipients(frozen).map(person => ({
     person, events: forCopy(lines, { n: node.n, slot: person.slot, sealed: node.sealed }),

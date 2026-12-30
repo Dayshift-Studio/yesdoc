@@ -351,7 +351,7 @@ test("UX polish: ETag 304 on static assets, local-time on /record, singular unit
 test("realtor direct PDF upload flow: upload -> place & send without external AI -> sign -> inline sealed form & intact seal", async (t) => {
   const { sampleForm } = await import("../../../packages/core/test/form-fixture.ts");
   const { verifyPdf } = await import("@yesdoc/verify");
-  const { base, origin, cookie } = await start(t);
+  const { base, origin, cookie, mailer, service, store } = await start(t);
 
   // /business/upload shows the Form Studio with accurate 4 MB limit (the web upload goes through Vercel, 4.5 MB at most) and one-click sample button.
   const uploadPageHtml = await (await fetch(`${base}/business/upload`, { headers: { cookie } })).text();
@@ -393,10 +393,11 @@ test("realtor direct PDF upload flow: upload -> place & send without external AI
     { signer: "s1", kind: "signature", page: sigs[0]!.page, x: sigs[0]!.x, y: sigs[0]!.y, w: sigs[0]!.w, h: sigs[0]!.h },
     { signer: "s2", kind: "signature", page: sigs[1]!.page, x: sigs[1]!.x, y: sigs[1]!.y, w: sigs[1]!.w, h: sigs[1]!.h },
   ];
-  const sentRes = await fetch(`${base}/business/upload/send`, {
+  const submit = () => fetch(`${base}/business/upload/send`, {
     method: "POST",
     headers: { "content-type": "application/json", origin, cookie },
     body: JSON.stringify({
+      sendId: "aa".repeat(16),
       pdf: up.pdf,
       formName: "Exclusive Seller Listing Agreement",
       title: "Listing agreement — 40 Sample Ave",
@@ -408,10 +409,23 @@ test("realtor direct PDF upload flow: upload -> place & send without external AI
       places,
     }),
   });
+  const sentRes = await submit();
   assert.equal(sentRes.status, 200);
   const sent = (await sentRes.json()) as { ok: boolean; docId: string; url: string };
   assert.equal(sent.ok, true);
   assert.match(sent.url, new RegExp(`^/business/d/${sent.docId}\\?did=`));
+
+  const outbox = mailer.sent.length;
+  const retry = await submit();
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json() as { docId: string }).docId, sent.docId);
+  assert.equal(mailer.sent.length, outbox);
+  for (const path of ["send", "revise/" + sent.docId]) {
+    const invalid = await fetch(`${base}/business/upload/${path}`, {
+      method: "POST", headers: { "content-type": "application/json", origin, cookie }, body: "null",
+    });
+    assert.equal(invalid.status, 400);
+  }
 
   // Business dashboard shows the uploaded form inline right after sending.
   const bizUnsignedHtml = await (await fetch(`${base}/business/d/${sent.docId}`, { headers: { cookie } })).text();
@@ -463,6 +477,20 @@ test("realtor direct PDF upload flow: upload -> place & send without external AI
       // Between Seller 1 and Seller 2: sign page shows Pat signed and /form.pdf stamps Pat while still marking Jo.
       const midHtml = await (await fetch(`${base}/d/${sent.docId}`)).text();
       assert.match(midHtml, /Pat Olson: 1 place <span class="signer-done">signed<\/span>/);
+      const mark = (await service.state(sent.docId)).version!.signatures[0]!.mark!;
+      const getBlob = store.getBlob.bind(store);
+      try {
+        for (const bad of [undefined, new TextEncoder().encode("[[[12,20],[200,40]]]")]) {
+          store.getBlob = async id => id === mark ? bad : getBlob(id);
+          const broken = await fetch(`${base}/d/${sent.docId}/form.pdf`);
+          assert.equal(broken.status, 503);
+          const warning = await broken.text();
+          assert.match(warning, /saved signature could not be verified/);
+          assert.equal(warning.includes(mark), false);
+        }
+      } finally {
+        store.getBlob = getBlob;
+      }
       const midPdf = new Uint8Array(await (await fetch(`${base}/d/${sent.docId}/form.pdf`)).arrayBuffer());
       const { readForm } = await import("@yesdoc/core");
       const midText = (await readForm(midPdf)).pages.map((p) => p.text).join("\n");
@@ -484,6 +512,43 @@ test("realtor direct PDF upload flow: upload -> place & send without external AI
   assert.match(bizSignedHtml, new RegExp(`data-form="/d/${sent.docId}/signed/1\\.pdf"`));
   const sealedBytes = new Uint8Array(await (await fetch(`${base}/d/${sent.docId}/signed/1.pdf`)).arrayBuffer());
   assert.equal((await verifyPdf(sealedBytes)).status, "intact");
+});
+
+test("Form Studio refuses incomplete packets, invalid page lists and silently dropped recipient or fill details", async t => {
+  const { base, origin, cookie, mailer, service } = await start(t);
+  const sample = await fetch(base + "/business/upload/sample", { method: "POST", headers: { origin, cookie } });
+  const { pdf } = await sample.json() as { pdf: string };
+  const attempt = async (action: string, data: unknown) => {
+    const result = await fetch(base + "/business/upload/" + action, {
+      method: "POST", headers: { "content-type": "application/json", origin, cookie }, body: JSON.stringify(data),
+    });
+    assert.equal(result.status, 400, action + " " + JSON.stringify(data));
+    assert.ok((await result.json()).error);
+  };
+  for (const action of ["merge", "pages", "send"]) await attempt(action, null);
+  await attempt("merge", { pdfs: [pdf, null, pdf] });
+  await attempt("merge", { pdfs: [pdf, "bad"] });
+  await attempt("pages", { pdf, pages: [1, "2"] });
+  await attempt("pages", { pdf, pages: [null, 2] });
+  const signer = { id: "s1", name: "Sam Rivera", email: "sam@example.com" };
+  const form = {
+    pdf, signers: [signer],
+    places: [{ signer: "s1", kind: "signature", page: 1, x: 72, y: 150, w: 160, h: 22 }],
+  };
+  for (const change of [
+    { pdf: pdf + "oops" }, { cc: [{ name: "Office" }] }, { signers: [signer, {}] },
+    { signers: [{ ...signer, order: "2" }] }, { signers: [{ ...signer, name: "a".repeat(121) }] },
+    { fromName: false }, { fromName: "a".repeat(121) }, { fills: [null] }, { fills: [{ kind: "text", page: 1, text: 12 }] },
+  ]) await attempt("send", { ...form, ...change });
+  assert.equal(mailer.sent.length, 0);
+  const valid = await fetch(base + "/business/upload/send", {
+    method: "POST", headers: { "content-type": "application/json", origin, cookie },
+    body: JSON.stringify({ ...form, fromName: "", fromEmail: "", fills: [] }),
+  });
+  assert.equal(valid.status, 200);
+  const { docId } = await valid.json() as { docId: string };
+  assert.ok((await service.doc(docId)).doc.from.name);
+  assert.deepEqual(mailer.sent.map(mail => mail.to), [signer.email]);
 });
 
 test("realtor Form Studio v2: multi-PDF merge, sender text/check fills, guided data-places, and saved layout reuse", async (t) => {

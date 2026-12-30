@@ -19,10 +19,13 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY packages packages
 COPY apps apps
 
-# The seal key and the database live on a disk mounted at /data. A fresh
-# disk belongs to root, so the start script hands it to the node user and
-# then drops to that user.
-RUN mkdir -p /data && chown node:node /data
+# COPY preserves a private checkout's file modes. Keep the code owned by
+# root, but let the node user read it after the start script drops privileges.
+# A fresh data mount also needs to be writable by node.
+RUN chgrp -R node package.json packages apps \
+    && chmod -R g=rX package.json packages apps \
+    && chmod ug+x apps/demo/start.sh \
+    && mkdir -p /data && chown node:node /data
 VOLUME /data
 EXPOSE 8080
 ENTRYPOINT ["/app/apps/demo/start.sh"]
