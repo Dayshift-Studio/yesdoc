@@ -187,7 +187,7 @@ test("a mobile signer gives notice, the owner is notified and the original PDF r
   await page.locator("[name=code]").fill(code());
   await page.getByRole("button", { name: "Confirm notice", exact: true }).click();
   await page.locator(".term-current").waitFor();
-  assert.match(await page.locator(".term-current").innerText(), /Ends 2027-11-13/);
+  assert.match(await page.locator(".term-current").innerText(), /Ends Nov 13, 2027/);
   assert.equal(mailer.sent.at(-1)?.to, business.email);
   assert.equal((await call("get_document")).structuredContent.term.status, "Ends");
   assert.ok(original.equals(await pdf()));
