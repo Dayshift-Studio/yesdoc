@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
-import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore, type Doc, type DocInput } from "@yesdoc/core";
+import { fileSealKey, keepBrand, mailCodeSender, memoryMailer, SigningService, SqliteStore, type Doc, type DocInput } from "@yesdoc/core";
 
 import { memoryAccounts, OWNER } from "../src/accounts.ts";
 import { createApp } from "../src/app.ts";
@@ -75,7 +75,7 @@ async function host(t: TestContext, more: Partial<Parameters<typeof createApp>[0
     fetch(base + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", accept, cookie }, body: new URLSearchParams(fields) });
   const get = (path: string) => fetch(base + path, { redirect: "manual", headers: { cookie } });
   const signIn = async () => void (cookie = (await post("/business/signin", { key: KEY })).headers.get("set-cookie")!.split(";")[0]!);
-  return { service, mailer, base, drafts, proposals, post, get, signIn };
+  return { store, service, mailer, base, drafts, proposals, post, get, signIn };
 }
 
 async function browserOf(t: TestContext) {
@@ -176,6 +176,40 @@ test("a taken line with a blank quantity is refused, never priced at the startin
   await post(`/d/${docId}/freeze`, picks(""));
   assert.equal((await service.state(docId)).version, undefined);
   assert.doesNotMatch(await (await post(`/d/${docId}`, picks("", "0"))).text(), /The quantity must be/);
+});
+
+test("the phone signer dock keeps Total readable and the amount beside the button", async (t) => {
+  const browser = await browserOf(t);
+  if (!browser) return;
+  const { store, service, base } = await host(t);
+  const { sha } = await keepBrand(store, { name: "Half Light", stage: "#143c36" });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  for (const brand of [undefined, sha]) {
+    const { docId } = await service.create(doc({
+      ...(brand && { brand }),
+      parts: [{ kind: "lines", id: "work", items: [{ id: "deck", text: "The deck", qty: 1, unitCents: 480000 }] }],
+    }));
+    await page.goto(`${base}/d/${docId}`);
+    assert.equal(await page.locator("body.branded").count(), brand ? 1 : 0);
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(() => document.fonts.ready.then(() => {}));
+      const size = await page.locator("#next-total span").evaluate((label: HTMLElement) => parseFloat(getComputedStyle(label).fontSize));
+      assert.ok(size >= 14, `Total label is ${size}px at ${width}px`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      const amount = page.locator("#next-total strong");
+      assert.equal(await amount.textContent(), "$4,800.00");
+      const lines = await amount.evaluate((el: HTMLElement) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return Array.from(range.getClientRects(), rect => ({ right: rect.right, top: rect.top, bottom: rect.bottom }));
+      });
+      assert.equal(lines.length, 1, "the amount fits on one line");
+      const button = await page.locator(".next > button").boundingBox();
+      assert.ok(button && lines[0].right <= button.x && lines[0].bottom > button.y && lines[0].top < button.y + button.height,
+        "the button fits beside the amount");
+    }
+  }
 });
 
 test("the client's page keeps choices through a request, says what a revision reset, and never prices an unusable quantity", async (t) => {
