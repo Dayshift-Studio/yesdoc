@@ -51,21 +51,51 @@ function dueOf(due: Due, doc: Doc, answers: Answers, signedOn?: string): { date?
   return typeof given === "string" && /^\d{4}-\d{2}-\d{2}$/.test(given) ? { date: addDays(given, due.days), due: words } : { due: words };
 }
 
+/** Payments written as shares of the total, read as what was meant. A share
+ * holds two decimals, so thirds are written 33.33%, 33.33% and the rest (or
+ * 33.34%). Taken at their word those come to $517.33, $517.33 and $517.50.
+ * `even` names the steps that split their part of the total equally, and
+ * `last` the one that takes the cents left over. `last` is there without
+ * `even` when the shares come to 100%: together they are the whole total. */
+export function sharesOf(part: SchedulePart): { even: ReadonlySet<string>; last: string } | undefined {
+  const pays = part.steps.filter((step) => step.cents !== undefined || step.percent !== undefined || step.rest || step.every);
+  if (pays.length < 2 || pays.some((step) => step.every || step.cents !== undefined)) return undefined;
+  const last = pays.find((step) => step.rest) ?? pays.at(-1)!;
+  const others = pays.filter((step) => step !== last);
+  if (others.some((step) => step.percent === undefined)) return undefined;
+  const left = 10000 - others.reduce((sum, step) => sum + step.percent!, 0);
+  const share = last.rest ? left : last.percent!;
+  const like = others.filter((step) => Math.abs(step.percent! - share) <= pays.length);
+  const each = (left + like.reduce((sum, step) => sum + step.percent!, 0)) / (like.length + 1);
+  const near = (percent: number) => Math.abs(percent - each) < 1;
+  if (like.length && each > 0 && !Number.isInteger(each) && like.every((step) => near(step.percent!)) && (last.rest || near(share)))
+    return { even: new Set([...like, last].map((step) => step.id)), last: last.id };
+  return last.rest || left === share ? { even: new Set(), last: last.id } : undefined;
+}
+
 /** Works out each step's amount and date. `totalCents` is the document's
  * total for these answers. `signedOn` (YYYY-MM-DD) is known once signed. */
 /** `fixed` holds amounts that no longer move, by step id: a step that was
  * paid in full keeps what was paid, even when a change order moves the
  * total. What the total gains or loses then falls to the "rest" step. */
 export function settleSchedule(part: SchedulePart, doc: Doc, totalCents: number, answers: Answers = {}, signedOn?: string, fixed: Record<string, number> = {}, monthly?: Monthly): SettledStep[] {
-  const amount = (step: Step) => (step.every ? monthly?.cents : fixed[step.id] !== undefined && !step.rest ? fixed[step.id] : step.percent !== undefined ? Math.floor((totalCents * step.percent + 5000) / 10000) : step.cents);
-  const set = part.steps.reduce((sum, step) => sum + ((step.every ? monthly?.termCents : amount(step)) ?? 0), 0);
+  const shares = sharesOf(part);
+  const even = shares?.even ?? new Set<string>();
+  const share = (percent: number) => Math.floor((totalCents * percent + 5000) / 10000);
+  // What the equal payments split between them, and each one's part of it.
+  const pool = totalCents - part.steps.reduce((sum, step) => sum + (even.has(step.id) ? 0 : fixed[step.id] ?? (step.percent !== undefined ? share(step.percent) : 0)), 0);
+  const each = Math.floor(pool / (even.size || 1) + 0.5);
+  const amount = (step: Step) => (step.every ? monthly?.cents : fixed[step.id] !== undefined && !step.rest ? fixed[step.id] : even.has(step.id) ? each : step.percent !== undefined ? share(step.percent) : step.cents);
+  const takesRest = (step: Step) => step.rest || (step.id === shares?.last && fixed[step.id] === undefined);
+  const set = part.steps.reduce((sum, step) => sum + (takesRest(step) ? 0 : (step.every ? monthly?.termCents : amount(step)) ?? 0), 0);
   return part.steps.map((step) => {
-    const cents = step.rest ? Math.max(0, totalCents - set) : amount(step);
+    const cents = step.rest ? Math.max(0, totalCents - set) : takesRest(step) ? totalCents - set : amount(step);
     return {
       id: step.id,
       text: step.text,
       ...(cents !== undefined ? { cents } : {}),
-      ...(step.percent !== undefined ? { percent: step.percent } : {}),
+      // "33.33%" beside a third of the total would be a second, slightly different amount.
+      ...(step.percent !== undefined && !even.has(step.id) ? { percent: step.percent } : {}),
       ...(step.every ? { every: step.every } : {}),
       ...(step.due ? dueOf(step.due, doc, answers, signedOn) : {}),
     };

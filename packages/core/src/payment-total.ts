@@ -7,7 +7,7 @@
 // when no choice could make the payments fit. If some choices don't fit, the
 // sender is told, and signing with those choices is refused.
 
-import { money, type Answers, type Doc, type Item, type Problem, type SchedulePart, type When } from "@yesdoc/schema";
+import { money, sharesOf, type Answers, type Doc, type Item, type Problem, type SchedulePart, type When } from "@yesdoc/schema";
 
 import { PickError } from "./model.ts";
 import type { StepPayment } from "./obligations.ts";
@@ -105,7 +105,8 @@ export function checkPayments(doc: Doc, payments: readonly StepPayment[] = []): 
   for (const { set, when } of sets) {
     const at = set.at(-1)!.at;
     const only = new Set(set.map(({ part }) => part.id));
-    const percent = set.flatMap(({ part }) => part.steps).reduce((sum, step) => sum + (step.percent ?? 0), 0);
+    // Six payments of 16.67% are written as 100.02% and mean the whole total.
+    const percent = set.reduce((sum, { part }) => sum + (sharesOf(part)?.even.size === part.steps.filter((step) => step.percent !== undefined || step.rest).length ? 10000 : part.steps.reduce((all, step) => all + (step.percent ?? 0), 0)), 0);
     if (percent > 10000) {
       problems.push({ at, problem: `The payments add up to ${+(percent / 100).toFixed(2)}% of the total. ${FIX}` });
       break;

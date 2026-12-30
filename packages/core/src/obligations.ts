@@ -157,7 +157,7 @@ const dayOf = (date: string) => Date.parse(`${date}T00:00:00Z`);
 export function obligations(
   doc: Doc,
   answers: Answers,
-  o: { termEvents?: TermEvent[]; version?: number; canAct?: boolean; totalCents: number; taxCents?: number; signedOn: string; today: string; timeZone?: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean },
+  o: { termEvents?: TermEvent[]; version?: number; canAct?: boolean; totalCents: number; taxCents?: number; signedOn: string; today: string; timeZone?: string; paidCents: number; payments?: StepPayment[]; stepPaymentCount?: number; done?: Record<string, { at: string; note?: string }>; shown?: (partId: string) => boolean; /** What each step came to in the signed version, by step id. */ signedCents?: Record<string, number> },
 ): Obligations {
   let received = o.paidCents;
   const on = (id: string) => (o.payments ?? []).filter((one) => one.step === id);
@@ -181,6 +181,8 @@ export function obligations(
   type Row = { step: DueStep; payments: StepPayment[]; paidCents: number; heldCents: number; refundedCents: number; left: number; over: boolean };
   const rows = new Map<string, Row>();
   const schedules = new Map(parts.flatMap((part) => part.kind === "schedule" ? [[part.id, dueSteps(part, doc, o.totalCents, answers, history, o.signedOn, running?.through, o.payments ?? [])] as const] : []));
+  // The signed amount stands, however a newer release would round the same shares.
+  for (const step of [...schedules.values()].flat()) if (!step.repeats && step.cents !== undefined && o.signedCents?.[step.id] !== undefined) step.cents = o.signedCents[step.id];
   let originalCents = o.totalCents;
   let renewalCents = 0;
   let renewalTaxCents = 0;

@@ -4,7 +4,10 @@
 
 import type { Problem } from "@yesdoc/schema";
 
-type Named = { parts?: unknown[] };
+type Named = { parts?: unknown[]; signers?: unknown };
+
+/** What each kind of part is, to someone reading the agreement. */
+const KINDS: Record<string, string> = { lines: "The price list", schedule: "The payment schedule", text: "A paragraph", heading: "A heading", notice: "A notice", choice: "A question for the client", field: "A box for the client to fill in", acknowledge: "A statement for the client to tick", ladder: "The refund steps", term: "The length of the agreement" };
 
 const TOP: Record<string, string> = {
   title: "Give the agreement a title.",
@@ -44,6 +47,14 @@ function placeOf(at: string, doc: Named): string | undefined {
   return (Array.isArray(list) ? known(list[Number(inside[4])]) : undefined) ?? known(part);
 }
 
+/** What sort of part a problem is in. */
+function kindName(at: string, doc: Named): string {
+  const top = at.split(/[.[]/, 1)[0]!;
+  const i = /^parts\[(\d+)\]/.exec(at)?.[1];
+  const parts = (Array.isArray(doc.parts) ? doc.parts : []) as ({ id?: unknown; kind?: unknown } | undefined)[];
+  return String((i !== undefined ? parts[Number(i)] : parts.find((one) => one?.id === top))?.kind);
+}
+
 /** One problem, for the person the page is for. */
 export function plainProblem({ at, problem }: Problem, doc: Named = {}): string {
   if (at === "(document)") {
@@ -58,14 +69,23 @@ export function plainProblem({ at, problem }: Problem, doc: Named = {}): string 
     .replace(/ Set its unitCents, or make it a part of the text\./, " Give it a price, or make it part of the wording.")
     .replace(/^Has a gap \("…"\) still to fill in\. Set the missing number or words\.$/, "There is a gap still to fill in, marked with \"…\".");
   const top = at.split(/[.[]/, 1)[0]!;
-  if (/^signers\[\d+\]\.email$/.test(at)) return "Add the signer's email address.";
+  const signer = /^signers\[(\d+)\]\.email$/.exec(at);
+  if (signer) {
+    const given = Array.isArray(doc.signers) ? (doc.signers[Number(signer[1])] as { email?: unknown } | undefined)?.email : undefined;
+    return typeof given === "string" && given.trim() ? `Check the signer's email address: "${short(given.trim())}" isn't complete.` : "Add the signer's email address.";
+  }
   if (/^signers\[\d+\]\.name$/.test(at)) return "Add the signer's name.";
   if (/^cc\[\d+\]\.email$/.test(at)) return TOP.cc!;
   if (/^(from|to)\.email$/.test(at)) return `Check ${top === "from" ? "your" : "the client's"} email address.`;
+  // A character the PDF's font lacks, or words that don't fit: already in plain words, from the form itself.
+  if (/^form\.fills\[\d+\]/.test(at)) return said;
   const place = TOP[top] && top !== "parts" ? undefined : placeOf(at, doc);
+  // A part written with the wrong fields has nothing on the page to check: it has to be finished.
+  if (KINDS[kindName(at, doc)] && / has no key | is missing "| must be an object | must be a list/.test(problem)) return `${KINDS[kindName(at, doc)]}${place ? ` (${place})` : ""} isn't finished.`;
   if (!CODE.test(said)) return place && !said.includes(place) && (/^(There is|Nothing here|An optional)/.test(said)) ? `${place}: ${said}` : said;
   if (TOP[top] && top !== "parts") return TOP[top];
-  const what = /\.qty(Range)?\b/.test(at) ? "Check the quantity" : /unitCents|\.cents|percent/.test(at) ? "Check the amount" : /\.due|\.date|\.min$|\.max$/.test(at) ? "Check the date or limit" : "Something needs another look";
+  const what = /\.qty(Range)?\b/.test(at) ? "Check the quantity" : /unitCents|\.cents|percent/.test(at) ? "Check the amount" : /\.due|\.date|\.min$|\.max$/.test(at) ? "Check the date or limit" : undefined;
+  if (!what) return `${KINDS[kindName(at, doc)] ?? "Part of the agreement"}${place ? ` (${place})` : ""} needs another look.`;
   return `${what}${place ? ` for ${place}` : ""}.`;
 }
 

@@ -638,6 +638,7 @@ body.biz button.fe-page-op:disabled { opacity: .38; cursor: default; }
 .fe-place.fill.text .fe-place-text { padding: 0 2px; }
 .fe-place.fill.text .fe-place-text.printed { font: 400 calc(var(--size) * 1cqw)/1.25 Helvetica, Arial, sans-serif; white-space: pre; overflow: visible; text-overflow: clip; }
 .fe-place.fill.too-long { border-color: #a3261c; }
+.fe-fill-wrong { position: absolute; left: 0; top: calc(100% + 6px); z-index: 5; width: max-content; max-width: 16rem; padding: .3rem .5rem; border-radius: 6px; background: #a3261c; color: #fff; font: 550 .78rem/1.35 var(--sans); white-space: normal; pointer-events: none; }
 .fe-place.fill.too-long .fe-place-text { white-space: normal; overflow: visible; background: rgba(255, 255, 255, .92); }
 .fe-place.fill.check { justify-content: center; padding: 0; font: 700 13px/1 var(--sans); min-width: 16px; }
 .fe-place.fill.empty .fe-place-text { color: var(--soft); font-style: italic; }

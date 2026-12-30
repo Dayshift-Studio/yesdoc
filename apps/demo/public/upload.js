@@ -1748,6 +1748,8 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   }
 
   function readinessProblem() {
+    const cantPrint = nativeMode ? "" : unprintableFill();
+    if (cantPrint) return cantPrint;
     if (self) {
       if (!state.signers[0].name.trim()) return "Enter your full name.";
       if (!state.places.some(p => p.kind === "signature")) return "Choose where your signature goes on the PDF.";
@@ -1832,7 +1834,11 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     const fillBit = fillCount ? ` · ${fillCount} filled ${fillCount === 1 ? "field" : "fields"}` : "";
     const missing = state.signers.filter((s) => !state.places.some((p) => p.signer === s.id && p.kind === "signature"));
     const unassigned = realSpots.filter((s) => !covered(s));
-    if (self) {
+    const cantPrint = nativeMode ? "" : unprintableFill();
+    if (cantPrint) {
+      statusMsg.textContent = cantPrint;
+      statusMsg.className = "fe-status warn";
+    } else if (self) {
       statusMsg.textContent = missing.length
         ? "Tap a signature line or place your own spot."
         : "You’ll review your selected spots before signing.";
@@ -1900,7 +1906,26 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   // is what prints, and never a line cut off with dots.
   const ruler = document.createElement("canvas").getContext("2d");
   ruler.font = "100px Helvetica, Arial, sans-serif";
+  /** The first character the PDF's own font has no shape for. It prints Latin letters, as Windows-1252 lists them. */
+  function unprintable(text) {
+    return [...text.normalize("NFC")].find((char) => !/[\n\x20-\x7e\xa0-\xff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/u.test(char));
+  }
+  /** Says beside a typed box that the PDF can't show a character in it. */
+  function sayWrong(node, fill) {
+    node.querySelector(".fe-fill-wrong")?.remove();
+    const char = unprintable(fill.text);
+    if (char) node.append(Object.assign(el("span", "fe-fill-wrong", `Can’t print “${char}” in a PDF. Use Latin letters.`), { role: "alert" }));
+  }
+  /** What to say about typed text the PDF can't show, if any. */
+  function unprintableFill() {
+    for (const f of state.fills) {
+      const char = f.kind === "text" && unprintable(f.text.trim());
+      if (char) return `This PDF can’t print “${char}” (page ${f.page}). Use Latin letters, numbers and common symbols.`;
+    }
+    return "";
+  }
   function layoutText(text, box) {
+    if (unprintable(text)) return undefined;
     const width = (words) => [...words].reduce((sum, char) => sum + ruler.measureText(char).width / 100, 0);
     sizes: for (let size = 10.5; size >= 7.5; size -= 0.5) {
       const room = (box.w - 4) / size;
@@ -1923,7 +1948,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   }
   /** Makes room for typed text: wider first, up to the edge of the page, then deeper. */
   function growToFit(fill, pg) {
-    if (fill.kind !== "text" || !fill.text.trim()) return;
+    if (fill.kind !== "text" || !fill.text.trim() || unprintable(fill.text)) return;
     const text = fill.text.trim();
     while (!layoutText(text, fill) && fill.x + fill.w < pg.width - 12) fill.w = Math.min(Math.round(pg.width - 12 - fill.x), fill.w + 10);
     while (!layoutText(text, fill) && fill.y > 12 && fill.h < 200) {
@@ -2027,6 +2052,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
     });
   }
 
+  let lastFillClick = { idx: -1, at: 0 };
   function refresh() {
     refreshToolbarAndStatus();
     const unassigned = realSpots.filter((s) => !covered(s));
@@ -2109,6 +2135,7 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         input.addEventListener("input", () => {
           f.text = input.value;
           refreshToolbarAndStatus();
+          sayWrong(node, f);
         });
         const commit = () => {
           if (state.editingFillIdx !== idx) return;
@@ -2137,9 +2164,10 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
           words.style.setProperty("--size", String((laid.size / f.w) * 100));
         } else if (f.text.trim()) {
           node.classList.add("too-long");
-          node.title = "This text doesn’t fit. Make the box larger or shorten the words.";
+          node.title = unprintable(f.text) ? unprintableFill() : "This text doesn’t fit. Make the box larger or shorten the words.";
         }
         node.append(words);
+        sayWrong(node, f);
         node.addEventListener("dblclick", (e) => {
           if (state.preview) return;
           e.stopPropagation();
@@ -2173,7 +2201,10 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
         minW: f.kind === "check" ? 10 : 28,
         minH: 10,
         onSimpleClick: () => {
-          if (f.kind === "text" && !f.text.trim()) {
+          // Each click redraws the box, so the browser never sees two on the same one: count them here.
+          const again = lastFillClick.idx === idx && Date.now() - lastFillClick.at < 600;
+          lastFillClick = { idx, at: Date.now() };
+          if (f.kind === "text" && (!f.text.trim() || again)) {
             state.editingFillIdx = idx;
           }
           refresh();
