@@ -43,3 +43,10 @@ test("an overpayment, credit in trust or stopped schedule never reads as paid in
     assert.doesNotMatch(summary({ steps: [settled] }), /Paid in full|Refund due/);
   }
 });
+
+test("a repeating payment reads its dates as people write them", () => {
+  const { frozen } = freezeDoc({ ...doc, parts: [{ kind: "term", id: "term", months: 6, starts: { date: "2027-01-01" }, renews: true, renewMonths: 1, noticeDays: 30 }, { kind: "lines", id: "work", items: [{ id: "m", text: "Retainer", qty: 6, unit: "month", unitCents: 80000 }] }, { kind: "schedule", id: "plan", steps: [{ id: "monthly", text: "Monthly payment", every: "month", due: { date: "2027-01-01" } }] }] } as any, {}, 1);
+  const words = signedPage({ frozen, state, justSigned: true }).text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(words, /Jan 1, 2027, then every month/);
+  assert.doesNotMatch(words, /2027-\d\d-\d\d/);
+});

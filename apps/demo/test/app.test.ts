@@ -2955,7 +2955,7 @@ test("after signing, the link says what is next in the schedule, and the busines
   assert.match(page, /class="due-step paid"/);
   assert.match(page, /<small class="paid-stamp">Paid<\/small>/);
   assert.match(page, /<details class="due-details">/);
-  assert.match(page, /<span class="step-standing paid">Paid 2026-12-01 by e-Transfer, recorded by Half Light Photo<\/span>/);
+  assert.match(page, /<span class="step-standing paid">Paid Dec 1, 2026 by e-Transfer, recorded by Half Light Photo<\/span>/);
   assert.match(page, /<a class="as-it-stood"[^>]*receipt\/2\.pdf">Sealed receipt/);
   assert.equal((await get(`/d/${docId}/receipt/2.pdf`)).status, 200);
 
@@ -2973,7 +2973,7 @@ test("after signing, the link says what is next in the schedule, and the busines
   assert.match(mailer.sent.at(-1)!.text, /Gallery link is in your inbox/);
   assert.match(mailer.sent.at(-1)!.text, /Next: Balance, \$2,660\.00/);
   page = await flat(`/d/${docId}`);
-  assert.match(page, /Done 2026-12-01: Gallery link is in your inbox/);
+  assert.match(page, /Done Dec 1, 2026: Gallery link is in your inbox/);
   // Only the business can.
   assert.notEqual((await post(`/business/d/${docId}/step/step.delivery/reopen`, {})).headers.get("location"), `/business/d/${docId}?did=step-reopened#due`);
 

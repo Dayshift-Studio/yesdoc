@@ -12,9 +12,11 @@ import { dayIn, rateSays, refundSays, unitWord, type Party } from "@yesdoc/schem
 import { textOn, toHex, type PdfLook } from "./brand.ts";
 import { INSTRUMENT, INSTRUMENT_SEMIBOLD, NEWSREADER_TEXT, NEWSREADER_TITLE } from "./pdf-fonts.ts";
 
-/** 2027-06-14 as the page writes it: Jun 14, 2027. */
-const onDay = (date: string) =>
-  /^\d{4}-\d\d-\d\d$/.test(date) ? new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }) : date;
+/** 2027-06-14 as the page writes it, Jun 14, 2027, wherever it stands in the words. */
+const onDay = (words: string) => words.replace(/\b\d{4}-\d\d-\d\d\b/g, (date) => {
+  const day = new Date(`${date}T00:00:00Z`);
+  return Number.isNaN(day.getTime()) ? date : day.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+});
 
 const bytesOf = (b64: string) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
 
@@ -420,10 +422,10 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         for (const step of part.steps) {
           const dueRule = step.date && step.due && step.due !== step.date ? step.due : undefined;
           tableRow(pen, step.text, [
-            { text: step.date ? onDay(step.date) : step.due ?? "", width: 164, size: 9 },
+            { text: onDay(step.date ?? step.due ?? ""), width: 164, size: 9 },
             { text: step.cents === undefined ? "" : cash(step.cents), width: amount },
           ], { gap: dueRule ? 0 : 4 });
-          if (dueRule) text(pen, dueRule, { size: 8, color: SOFT, width: 230, gap: 4 });
+          if (dueRule) text(pen, onDay(dueRule), { size: 8, color: SOFT, width: 230, gap: 4 });
         }
         rule(pen, 4);
         pen.y -= 6;
@@ -433,7 +435,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         tableHead(pen, part.title ?? "Cancelling", [{ text: "Cancel by", width: 164 }, { text: "Refund", width: 86 }]);
         for (const rung of part.rungs) {
           tableRow(pen, rung.span, [
-            { text: rung.until ? onDay(rung.until) : "", width: 164, size: 9 },
+            { text: onDay(rung.until ?? ""), width: 164, size: 9 },
             { text: refundSays(rung.percent), width: 86 },
           ]);
         }

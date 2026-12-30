@@ -168,7 +168,7 @@ export function obligationsList(state: DocState, due: Obligations | undefined, c
   return html`<section class="${options.business ? "card " : ""}due" id="due">
     ${options.summarized ? "" : html`<h2>${next || due.owedBackCents ? "What happens next" : "Everything in the schedule is done"}</h2>
       ${due.owedBackCents ? html`<p class="due-next">${money(due.owedBackCents, currency)} is owed back to the client.</p>` : ""}
-      ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${nextSays(next, currency)}</p>` : ""}`}
+      ${next ? html`<p class="due-next ${next.status}"><strong>Next:</strong> ${datesOut(nextSays(next, currency))}</p>` : ""}`}
     ${options.checkout ? checkoutPanel(id, options.checkout, currency, !!options.business) : ""}
     ${options.business && options.checkout?.hold ? html`<form action="/business/d/${id}/checkout/close" method="post" class="due-act">
       <input type="hidden" name="hold" value="${options.checkout.hold}">
@@ -209,7 +209,7 @@ function scheduleDetails(state: DocState, due: Obligations, currency: string, op
               <span class="due-text">${step.text}</span>
               ${step.cents !== undefined ? html`<span class="due-amount">${money(step.cents, currency)}</span>` : ""}
             </div>
-            <span class="due-when">${step.date && !settled ? html`<time datetime="${step.date}">${longDate(step.date)}</time> · ` : ""}${standingSays(step, currency, options.from)}</span>
+            <span class="due-when">${step.date && !settled ? html`<time datetime="${step.date}">${longDate(step.date)}</time> · ` : ""}${datesOut(standingSays(step, currency, options.from))}</span>
             ${
               options.business && step.part !== due.term?.id && !settled && step.cents === undefined
                 ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/done">
@@ -388,7 +388,7 @@ function readOver(part: Doc["parts"][number], currency: string): Html {
     case "acknowledge":
       return html`<p>${part.text} <span class="hint">(the reader ticks this before signing)</span></p>`;
     case "schedule":
-      return html`<h2>${part.title ?? "Schedule"}</h2><ul>${part.steps.map((step) => html`<li>${stepSays(step, currency)}</li>`)}</ul>`;
+      return html`<h2>${part.title ?? "Schedule"}</h2><ul>${part.steps.map((step) => html`<li>${datesOut(stepSays(step, currency))}</li>`)}</ul>`;
     case "ladder":
       return html`<h2>${part.title ?? "Cancelling"}</h2><p>${ladderSays(part)}<span class="hint">${part.from ? " (counted back from the date the reader gives)" : ""}</span></p>`;
     case "term":
@@ -406,7 +406,7 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
     const months = standing?.due.steps.filter((one) => one.repeats === id && one.status !== "stopped") ?? [];
     if (!months.length) return "";
     const next = months.find((one) => !settledStatus(one.status));
-    return [`${months.filter((one) => one.status === "paid").length} of ${months.length} paid`, next ? `${next.text}: ${lineSays(next, currency, standing!.from).toLowerCase()}` : ""].filter(Boolean).join(" · ");
+    return [`${months.filter((one) => one.status === "paid").length} of ${months.length} paid`, next ? `${next.text}: ${lineSays(next, currency, standing!.from).replace(/^./, (first) => first.toLowerCase())}` : ""].filter(Boolean).join(" · ");
   };
   return html`<h2 class="lines-title">${title ?? "Schedule"}</h2>
     <ol class="sched">
@@ -419,7 +419,7 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
               at
                 ? html`<span class="step-standing ${at.status}">${lineSays(at, currency, standing!.from)}</span>`
                 : step.due
-                  ? html`<span class="step-due">${step.date && step.date !== step.due ? html`<strong>${longDate(step.date)}</strong> · ${step.due}` : html`<strong>${step.date ? longDate(step.date) : step.due}</strong>`}</span>${step.every && standing ? html`<span class="step-standing">${along(step.id)}</span>` : ""}`
+                  ? html`<span class="step-due">${step.date && step.date !== step.due ? html`<strong>${longDate(step.date)}</strong> · ${step.due}` : html`<strong>${datesOut(step.due)}</strong>`}</span>${step.every && standing ? html`<span class="step-standing">${along(step.id)}</span>` : ""}`
                   : ""
             }</span>
           ${step.cents !== undefined ? html`<span class="amount">${money(step.cents, currency)}${at?.status === "paid" && step.cents > 0
@@ -434,7 +434,7 @@ function scheduleTable(title: string | undefined, steps: SettledStep[], currency
 /** Where a step stands, as its line in the agreement says it: the day it is
  * due rather than a count of days, and how it was paid once it is. */
 function lineSays(step: Obligation, currency: string, from: string): string {
-  if (settledStatus(step.status) || !step.date) return standingSays(step, currency, from);
+  if (settledStatus(step.status) || !step.date) return datesOut(standingSays(step, currency, from));
   const refund = step.refundedCents ? `${money(step.refundedCents, currency)} refunded · ` : "";
   const left = step.cents !== undefined && step.leftCents && (step.leftCents < step.cents || refund) ? `${money(step.leftCents, currency)} left, ` : "";
   const when = step.status === "overdue" ? `was due ${longDate(step.date)}` : step.status === "today" ? "due today" : `due ${longDate(step.date)}`;
@@ -1871,6 +1871,9 @@ function localWhen(iso: string): Html {
   if (Number.isNaN(date.getTime())) return html`${iso}`;
   return html`<time datetime="${iso}" data-local>${date.toLocaleString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} UTC</time>`;
 }
+
+/** Words worked out elsewhere, with each day in them written the same way. */
+const datesOut = (words: string) => words.replace(/\b\d{4}-\d\d-\d\d\b/g, longDate);
 
 /** "2026-12-05" as people write it: Dec 5, 2026. Anything else stays as written. */
 export function longDate(date: string): string {
