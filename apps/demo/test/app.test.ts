@@ -3073,7 +3073,7 @@ test("two signers each sign the same document on the one link", async (t) => {
 
   // Jo's signing confirmation and used code stay read-only. Pat enters from the shared link.
   page = await (await get(`/d/${docId}?one=1`)).text();
-  assert.match(page, /Signed\. Thank you\. Pat Olson still signs/);
+  assert.match(page, /Signed\. Thank you\. Pat Olson still has to sign\. We’ll email you the signed PDF once everyone has/);
   assert.match(page, /<strong>Jo Olson<\/strong> signed/);
   assert.ok(page.includes(`href="/d/${docId}#sign"`));
   assert.doesNotMatch(page, /value="seller[12]"|Send me a code|id="sign-form"|Request a change/);

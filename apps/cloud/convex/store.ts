@@ -396,7 +396,7 @@ export const addDoc = mutation({
 });
 
 export const recordDelivery = mutation({
-  args: { key: v.string(), docId: v.string(), event: v.union(v.object({ returned: v.literal(true) }), v.object({ ask: v.number(), told: v.literal(false) }),
+  args: { key: v.string(), docId: v.string(), event: v.union(v.object({ returned: v.literal(true) }), v.object({ ask: v.number(), told: v.literal(false) }), v.object({ bounced: v.string(), rev: v.number() }),
     v.object({ rev: v.number(), attempted: v.array(v.string()), failed: v.array(v.string()), acceptedAt: v.optional(v.string()), mailedAt: v.optional(v.string()) })) },
   handler: async (ctx, { key, docId, event }) => {
     guard(key);
@@ -526,6 +526,52 @@ export const settlePayReminders = mutation({
     guard(key);
     const kept = await ctx.db.query("hostPayReminders").withIndex("by_doc", q => q.eq("docId", docId)).unique();
     // Turned off or changed since the run took it: that choice stands.
+    if (kept?.row !== claimed) return false;
+    if (next) await ctx.db.patch(kept._id, next);
+    else await ctx.db.delete(kept._id);
+    return true;
+  },
+});
+
+export const getDueRow = query({
+  args: { key: v.string(), kind: v.string(), docId: v.string() },
+  handler: async (ctx, { key, kind, docId }) => {
+    guard(key);
+    return (await ctx.db.query("hostDueRows").withIndex("by_doc", q => q.eq("kind", kind).eq("docId", docId)).unique())?.row ?? null;
+  },
+});
+
+export const setDueRow = mutation({
+  args: { key: v.string(), kind: v.string(), docId: v.string(), next: v.optional(v.object({ dueAt: v.string(), row: v.string() })) },
+  handler: async (ctx, { key, kind, docId, next }) => {
+    guard(key);
+    const kept = await ctx.db.query("hostDueRows").withIndex("by_doc", q => q.eq("kind", kind).eq("docId", docId)).unique();
+    if (kept && next) await ctx.db.patch(kept._id, next);
+    else if (kept) await ctx.db.delete(kept._id);
+    else if (next) await ctx.db.insert("hostDueRows", { kind, docId, ...next });
+    return null;
+  },
+});
+
+export const claimDueRows = mutation({
+  args: { key: v.string(), kind: v.string(), at: v.string(), until: v.string(), limit: v.number() },
+  handler: async (ctx, { key, kind, at, until, limit }) => {
+    guard(key);
+    const due = await ctx.db.query("hostDueRows").withIndex("by_due", q => q.eq("kind", kind).lte("dueAt", at)).take(Math.min(limit, 100));
+    return Promise.all(due.map(async kept => {
+      const row = JSON.stringify({ ...JSON.parse(kept.row), dueAt: until });
+      await ctx.db.patch(kept._id, { dueAt: until, row });
+      return { docId: kept.docId, row };
+    }));
+  },
+});
+
+export const settleDueRow = mutation({
+  args: { key: v.string(), kind: v.string(), docId: v.string(), claimed: v.string(), next: v.optional(v.object({ dueAt: v.string(), row: v.string() })) },
+  handler: async (ctx, { key, kind, docId, claimed, next }) => {
+    guard(key);
+    const kept = await ctx.db.query("hostDueRows").withIndex("by_doc", q => q.eq("kind", kind).eq("docId", docId)).unique();
+    // Changed since the run took it: that stands.
     if (kept?.row !== claimed) return false;
     if (next) await ctx.db.patch(kept._id, next);
     else await ctx.db.delete(kept._id);

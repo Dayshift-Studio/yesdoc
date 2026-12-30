@@ -1,7 +1,7 @@
 // What every document index must hold for the reminders YesDoc sends by itself.
 import assert from "node:assert/strict";
 
-import type { DocIndex } from "../src/docs.ts";
+import type { DocIndex, DueRows } from "../src/docs.ts";
 
 export async function holdsReminders(docs: DocIndex) {
   const at = "2026-12-10T15:00:00.000Z", until = "2026-12-11T15:00:00.000Z";
@@ -64,7 +64,11 @@ export async function holdsReminders(docs: DocIndex) {
 }
 
 /** The same for the payment reminders. */
-export async function holdsPayReminders({ payReminders: rows }: DocIndex) {
+export const holdsPayReminders = ({ payReminders }: DocIndex) => holdsDueRows(payReminders as DueRows<{ dueAt: string }>);
+/** And for the agreements still out for signing. */
+export const holdsUnsigned = ({ unsigned }: DocIndex) => holdsDueRows(unsigned as unknown as DueRows<{ dueAt: string }>);
+
+async function holdsDueRows(rows: DueRows<{ dueAt: string }>) {
   const at = "2026-12-10T15:00:00.000Z", until = "2026-12-11T15:00:00.000Z";
   const row = (dueAt: string, sent: Record<string, number> = {}) => ({ dueAt, sent });
   await rows.set("pay-late", row("2026-12-08T15:00:00.000Z", { "balance 2026-12-09": 1 }));

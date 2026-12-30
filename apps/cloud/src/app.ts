@@ -16,6 +16,7 @@
 //   YESDOC_MAIL_FROM, YESDOC_RESEND_API_KEY / YESDOC_SMTP_URL, YESDOC_DEMO_SHOW_CODE,
 //   YESDOC_SUPPORT_EMAIL, YESDOC_REVIEWER ("email passcode"), YESDOC_OPENAI_CHALLENGE,
 //   YESDOC_EVENTS=off (no assistant can ask to be woken; set it on Convex too to stop those already asked for),
+//   RESEND_WEBHOOK_SECRET (optional: Resend tells us when an email bounced),
 //   CRON_SECRET (optional: only Vercel's scheduler can start the reminder run),
 //   YESDOC_LISTEN=1 (the /show screen listens to the call)
 //                          as in apps/demo/server.ts
@@ -137,6 +138,8 @@ export function cloudApp(env: NodeJS.ProcessEnv, assets: Assets, calls?: ConvexC
     mcpSigning: "page",
     // Vercel sends this with each scheduled run once it is set.
     scheduleKey: env.CRON_SECRET?.trim() || undefined,
+    // From the webhook made in Resend for /api/resend/webhook. Without it a bounce goes unnoticed.
+    mailHookSecret: env.RESEND_WEBHOOK_SECRET?.trim() || undefined,
     service,
     store,
     docs,

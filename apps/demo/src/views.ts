@@ -1427,6 +1427,8 @@ export function businessDoc(options: {
   check: LogCheck;
   mails: boolean;
   failed?: Doc["signers"];
+  /** The mail service took those emails and then couldn't deliver them. */
+  bounced?: boolean;
   waitToRemind?: boolean;
   reminders?: Reminders;
   /** Payment reminders, while the signed agreement has something left to pay. */
@@ -1591,7 +1593,7 @@ export function businessDoc(options: {
               : ""
           }
           ${options.failed?.length && state.status !== "signed" && !options.expired
-            ? html`<p class="notice error">Email delivery unconfirmed for ${options.failed.map(s => s.name).join(", ")}. Check the address and ask if it arrived before retrying.</p>` : ""}
+            ? html`<p class="notice error">${options.bounced ? html`The email to ${inList(options.failed.map(s => s.name))} came back. Check the address, or copy the link and send it another way.` : html`Email delivery unconfirmed for ${options.failed.map(s => s.name).join(", ")}. Check the address and ask if it arrived before retrying.`}</p>` : ""}
           <div class="actions">
             <a class="button quiet small" href="/d/${id}" target="_blank" rel="noopener">Open as ${draft.signers.length > 1 ? "a signer" : "the signer"}</a>
             ${

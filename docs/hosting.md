@@ -21,4 +21,5 @@ Point your signing domain at the app using the DNS records Fly supplies, and ver
 - **One machine only.** The database is a file on one disk. Don't scale the app past one machine.
 - **Back up the disk.** Losing it loses the seal key, the log and every sealed PDF the host kept. `fly.toml` keeps 14 days of snapshots.
 - **No mailer, no start.** Without `YESDOC_RESEND_API_KEY` (or SMTP settings) the server refuses to start, unless demo mode is on. Never turn demo mode on for a real install.
+- **Hear about bounces.** In Resend, add a webhook to `https://<your-domain>/api/resend/webhook` for `email.bounced`, `email.failed` and `email.suppressed`, and set its signing secret as `RESEND_WEBHOOK_SECRET`. The sender is then told when a signing email comes back. Without it a mistyped address goes unnoticed. This works on the hosted (Vercel) build.
 - **Before the first real document,** open one sealed sample in Adobe Reader (rule 4 in `plan.md`), and look at the PDF preview on the sign step in a real browser and on a phone.

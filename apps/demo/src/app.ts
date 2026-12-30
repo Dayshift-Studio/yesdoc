@@ -120,6 +120,8 @@ import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delive
 import { amountWithCurrency, invoiceBalance } from "./amount.ts";
 import { currentReminders, reminderAudience, sameReminderTargets, signingAudience } from "./reminder-consent.ts";
 import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
+import { fromResend, lostInvite, signerTag, signingTags } from "./bounces.ts";
+import { afterFollowUp, waitFor } from "./unsigned.ts";
 import { allPaid, nextPayRun, owedNow, payRound, payTiming, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
 import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, sameReminder } from "./reminders.ts";
 import type { WaitingSend, WaitingSends } from "./sends.ts";
@@ -214,6 +216,8 @@ export type AppOptions = {
   mcpSigning?: "page" | "card";
   /** What the host's scheduler must present to start the daily reminder run. Without it anyone can start one, which only sends what is already due. */
   scheduleKey?: string;
+  /** The signing secret of Resend's webhook, so a sender hears when an email bounced. */
+  mailHookSecret?: string;
   /** Demo mode is on in the service: every page carries the banner. */
   demo: boolean;
   /** How pages name this install, as on the signature page. */
@@ -1284,6 +1288,7 @@ export function createApp(options: AppOptions) {
     const failed: string[] = [];
     const attempted: string[] = [];
     const external = new Set<string>();
+    const bounces = attempt?.retry ? (await docs.delivery(docId))?.bounces : undefined;
     for (const signer of recipients) {
       try {
         const also = others(signer);
@@ -1346,7 +1351,9 @@ export function createApp(options: AppOptions) {
           // between provider acceptance and the delivery record.
           idempotencyKey: hashOf(JSON.stringify(reminder
             ? ["signing-reminder", docId, revision, signer.id, attempt.at]
-            : ["signing-invite", docId, revision, signer.id, turnVersion])),
+            // After a bounce, the same key would only return the first answer.
+            : ["signing-invite", docId, revision, signer.id, turnVersion, ...(bounces ? [bounces] : [])])),
+          tags: signingTags(docId, revision, signer.id),
           ...(replyTo ? { replyTo } : {}),
           subject: turnReady
             ? `Your turn to sign: ${title}`
@@ -1387,6 +1394,10 @@ export function createApp(options: AppOptions) {
       // Every accepted signing email counts here, whoever it went to.
       ...(attempted.some(id => !failed.includes(id)) ? { mailedAt: now().toISOString() } : {}),
     });
+    if (!reminder && attempted.length) {
+      try { await docs.unsigned.set(docId, waitFor(draft, revision, now())); }
+      catch { log("yesdoc.unsigned.write_failed"); }
+    }
     return failed.length === 0 && attempted.length === recipients.length;
   }
 
@@ -1531,6 +1542,10 @@ export function createApp(options: AppOptions) {
     return replyToOf(await desk.emailOf(await speaksFor(owner)));
   }
 
+  /** Where the sender hears about their agreement: the address on it, or the account that sent it. */
+  const senderEmail = async (docId: string, doc: { from: { email?: string } }) =>
+    replyToOf(doc.from.email) ?? await accountCopyEmail(await docs.ownerOf(docId));
+
   // One of several people signed and others haven't. The sender hears it now, not only once
   // everyone has: the signature still missing may be their own. Best effort, like the rest.
   async function tellOneSigned(docId: string, n: number, signedBy: { id: string; email: string }, nextUp: { email: string }[]) {
@@ -1538,7 +1553,7 @@ export function createApp(options: AppOptions) {
     if (!options.links) return;
     try {
       const frozen = await frozenOf(docId, n);
-      const sender = replyToOf(frozen.from.email) ?? await accountCopyEmail(await docs.ownerOf(docId));
+      const sender = await senderEmail(docId, frozen);
       if (!sender) return;
       const isSender = (one: { email: string }) => normalEmail(one.email) === normalEmail(sender);
       // They know what they signed themselves, and "Your turn to sign" already says it.
@@ -2129,7 +2144,7 @@ export function createApp(options: AppOptions) {
     }
     const challengeId = said.challengeId ?? ctx.url.searchParams.get("c") ?? undefined;
     if (ctx.url.searchParams.has("one") && !said.info && !said.error && state.version.signatures.length)
-      said = { ...said, info: `Signed. Thank you. ${inList(waiting.map((one) => one.name))} still ${waiting.length === 1 ? "signs" : "sign"} on this same link after their own review.` };
+      said = { ...said, info: `Signed. Thank you. ${inList(waiting.map((one) => one.name))} still ${waiting.length === 1 ? "has" : "have"} to sign.${options.links ? " We’ll email you the signed PDF once everyone has." : ""}` };
     const demo = challengeId ? demoCodes.get(challengeId) : undefined;
     // Someone this browser already confirmed, whose turn it is to sign now, signs without a new code.
     const known = said.forget || challengeId ? undefined : rememberedOf(ctx.req);
@@ -2804,6 +2819,92 @@ export function createApp(options: AppOptions) {
       }));
     }
     log("yesdoc.pay_reminders.more_due");
+  }
+
+  /** A signing email came back. The sender hears it, and their page offers to try again. */
+  async function inviteLost({ docId, rev, signer: tag }: { docId: string; rev: number; signer: string }) {
+    let read;
+    try { read = await service.doc(docId); }
+    catch (problem) { if (problem instanceof YesdocError && problem.code === "not_found") return; throw problem; }
+    const { doc, state } = read;
+    if (state.rev !== rev || closedToSigning(doc, state)) return;
+    const signer = stillToSign(doc.signers, state.version).find((one) => signerTag(one.id) === tag);
+    // The same news can arrive twice.
+    if (!signer || (await docs.delivery(docId))?.failed.includes(signer.id)) return;
+    await docs.recordDelivery(docId, { bounced: signer.id, rev });
+    const sender = await senderEmail(docId, doc);
+    if (!sender || !options.links || normalEmail(sender) === normalEmail(signer.email)) return;
+    const title = oneLiner(doc.title), name = oneLiner(signer.name);
+    try {
+      await options.links.mailer.send({
+        to: sender,
+        subject: `${name} didn’t get ${title}`,
+        ...(await letter(doc.brand, oneLiner(doc.from.name), {
+          preview: `The email to ${signer.email} came back.`,
+          lead: [`The email to ${name} at ${signer.email} came back, so they haven’t seen ${title}.`, "If the address is wrong, correct it and send it again. If it’s right, copy the link and send it to them another way."],
+          card: { title, from: oneLiner(doc.from.name) },
+          button: { label: "Open the agreement", href: `${publicUrl}/business/d/${docId}` },
+          foot: "Sent with YesDoc.",
+        })),
+      });
+    } catch {
+      log("yesdoc.delivery.bounce_notice_failed");
+    }
+  }
+
+  /** The sender hears once that an agreement is still unsigned, and once if it expires that way. */
+  async function runUnsigned() {
+    const started = Date.now(), at = now(), tomorrow = dueAfter(at, 1);
+    while (Date.now() - started < 10_000) {
+      const due = await docs.unsigned.claim(at.toISOString(), tomorrow, 8);
+      if (!due.length) return;
+      await Promise.all(due.map(async ({ docId, row }) => {
+        try {
+          const { doc, state } = await service.doc(docId);
+          if (state.status === "signed" || state.status === "withdrawn" || state.rev !== row.rev) return void await docs.unsigned.settle(docId, row);
+          const expired = isExpired(doc, at);
+          if (!expired) {
+            if (row.told) return void await docs.unsigned.settle(docId, row, afterFollowUp(doc, row.rev));
+            // Reminders are still going, or the last email about it is recent: it isn't quiet yet.
+            if (await docs.reminders(docId)) return;
+            const mailedAt = (await docs.delivery(docId))?.mailedAt;
+            const wait = mailedAt && waitFor(doc, row.rev, new Date(mailedAt));
+            if (wait && wait.dueAt > at.toISOString()) return void await docs.unsigned.settle(docId, row, wait);
+          }
+          const sender = await senderEmail(docId, doc);
+          // Written before the mail goes: a run cut short may lose this email, but never sends it twice.
+          if (!await docs.unsigned.settle(docId, row, expired ? undefined : afterFollowUp(doc, row.rev)) || !sender) return;
+          const isSender = (one: { email: string }) => normalEmail(one.email) === normalEmail(sender);
+          // An agreement sent only to yourself is a try, not one to chase.
+          if (doc.signers.every(isSender)) return;
+          const title = oneLiner(doc.title), from = oneLiner(doc.from.name);
+          const what = state.change ? `The change to ${title}` : title;
+          const left = stillToSign(doc.signers, state.version);
+          const names = inList(left.map((one) => isSender(one) ? "you" : oneLiner(one.name)));
+          const asked = left.filter((one) => pendingSignerAsk(state, one.id)).map((one) => oneLiner(one.name));
+          await options.links!.mailer.send({
+            to: sender,
+            idempotencyKey: hashOf(JSON.stringify([expired ? "expired" : "unsigned", docId, row.rev])),
+            subject: expired ? `${what} expired before it was signed` : `Not signed yet: ${title}`,
+            ...(await letter(doc.brand, from, {
+              preview: `Still to sign: ${names}.`,
+              lead: expired
+                ? [`${what} expired ${dayOf(doc.expiresAt!, doc.timeZone ?? service.timeZone)} without every signature.${state.change ? " The signed agreement stays as it is." : ""}`, "To open it for signing again, revise it with a later date."]
+                : [`${what} is still waiting for a signature.`, asked.length
+                  ? `${inList(asked)} asked for a change and ${asked.length === 1 ? "is" : "are"} waiting for your answer.`
+                  : left.every(isSender) ? "Yours is the one still missing."
+                  : "You can remind them, or change it if something is holding it up."],
+              card: { title, from, rows: [{ label: "Still to sign", value: names }] },
+              button: { label: "Open the agreement", href: `${publicUrl}/business/d/${docId}` },
+              foot: "Sent with YesDoc.",
+            })),
+          });
+        } catch {
+          log("yesdoc.unsigned.failed");
+        }
+      }));
+    }
+    log("yesdoc.unsigned.more_due");
   }
 
   /** The daily run. Every row is read against the agreement as it stands, so a missed or repeated run sends nothing extra. */
@@ -4825,6 +4926,7 @@ export function createApp(options: AppOptions) {
         copies: frozen ? await copyPanel(store, service, state, frozen, ctx.url.searchParams.get("copyVersion"), Boolean(options.links && !options.demo), ctx.email)
           .catch(() => html`<p class="notice error">Signed copy history is unavailable. Reload before resending.</p>`) : undefined,
         failed,
+        bounced: Boolean(delivery?.bounces),
         waitToRemind: !reserveReminder(delivery, undefined, { at: now().toISOString(), rev: state.rev, retry: !!failed.length }),
         signedFor: frozen?.to.name,
         proposedTotal: state.change && partial?.parts.some(p => p.kind === "lines")
@@ -5702,6 +5804,19 @@ export function createApp(options: AppOptions) {
       }
     }
 
+    if (options.mailHookSecret && method === "POST" && path === "/api/resend/webhook") {
+      const raw = (await read(ctx, 256 * 1024)).toString("utf8");
+      if (!fromResend(options.mailHookSecret, req.headers, raw, new Date())) return send(ctx, 400, "text/plain", "Invalid signature");
+      const lost = lostInvite(raw);
+      try {
+        if (lost) await inviteLost(lost);
+        return send(ctx, 200, "text/plain", "ok");
+      } catch {
+        log("yesdoc.delivery.bounce_failed");
+        return send(ctx, 503, "text/plain", "Retry later");
+      }
+    }
+
     if (method === "POST") {
       // Browser form routes must come from this site. Stateless API, MCP and OAuth public client
       // endpoints use bearer/PKCE/email-confirmation secrets rather than session cookies.
@@ -5775,7 +5890,7 @@ export function createApp(options: AppOptions) {
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
       if (path === "/scheduled/reminders") {
         if (options.scheduleKey && !same(String(ctx.req.headers.authorization ?? ""), `Bearer ${options.scheduleKey}`)) throw new HttpError(401, "This address is for the scheduler.");
-        if (options.links && !options.demo) await Promise.all([runReminders(), runPayReminders()]);
+        if (options.links && !options.demo) await Promise.all([runReminders(), runPayReminders(), runUnsigned()]);
         return send(ctx, 200, "application/json; charset=utf-8", "{}");
       }
       if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(publicUrl), PUBLIC);

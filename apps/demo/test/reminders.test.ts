@@ -1,5 +1,6 @@
 // Reminders YesDoc sends by itself: turned on by the sender, sent by the daily run, stopped by a signature.
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
@@ -15,13 +16,15 @@ import { createApp } from "../src/app.ts";
 import { memoryDocIndex, sqliteDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
 import { dueAfter, nextDue } from "../src/reminders.ts";
-import { holdsPayReminders, holdsReminders } from "./reminders-store.ts";
+import { holdsPayReminders, holdsReminders, holdsUnsigned } from "./reminders-store.ts";
 
 test("a due reminder goes to one run only in the local indexes", async () => {
   await holdsReminders(memoryDocIndex());
   await holdsReminders(sqliteDocIndex(new DatabaseSync(":memory:")));
   await holdsPayReminders(memoryDocIndex());
   await holdsPayReminders(sqliteDocIndex(new DatabaseSync(":memory:")));
+  await holdsUnsigned(memoryDocIndex());
+  await holdsUnsigned(sqliteDocIndex(new DatabaseSync(":memory:")));
 });
 
 test("the next one is counted from the last email and never set in the past", () => {
@@ -35,7 +38,9 @@ test("the next one is counted from the last email and never set in the past", ()
 const samSigner = { id: "sam", name: "Sam Okafor", email: "sam@example.test" };
 const kitSigner = { id: "kit", name: "Kit Wells", email: "kit@example.test" };
 
-async function setup(t: TestContext, scheduleKey?: string, parts: object[] = [], signers: (typeof samSigner & { order?: number })[] = [samSigner]) {
+const HOOK = "whsec_" + Buffer.from("a-webhook-secret-for-tests").toString("base64");
+
+async function setup(t: TestContext, scheduleKey?: string, parts: object[] = [], signers: (typeof samSigner & { order?: number })[] = [samSigner], more: object = {}) {
   const dir = mkdtempSync(join(tmpdir(), "yesdoc-reminders-"));
   const store = new SqliteStore(":memory:");
   const server = createServer();
@@ -52,7 +57,7 @@ async function setup(t: TestContext, scheduleKey?: string, parts: object[] = [],
   const send = mailer.send.bind(mailer);
   let broken = false;
   mailer.send = async (message) => { if (broken) throw new Error("mail is down"); return send(message); };
-  server.on("request", createApp({ service, store, demo: false, docs, businessKey: "a-local-business-key", connectorKey, publicUrl, now, links: { mailer, from }, proposals: memoryProposals(), scheduleKey, log: () => {} }));
+  server.on("request", createApp({ service, store, demo: false, docs, businessKey: "a-local-business-key", connectorKey, publicUrl, now, links: { mailer, from }, proposals: memoryProposals(), scheduleKey, mailHookSecret: HOOK, log: () => {} }));
   const call = async (name: string, args: object = {}) => {
     const response = await fetch(publicUrl + "/mcp", {
       method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + connectorKey },
@@ -62,7 +67,7 @@ async function setup(t: TestContext, scheduleKey?: string, parts: object[] = [],
   };
   const document = { yesdoc: 1 as const, title: "Deck repair", date: "2026-12-10", from: { name: "Half Light" }, to: { name: "Sam Okafor" }, currency: "CAD",
     signers,
-    parts: [{ kind: "lines" as const, id: "work", items: [{ id: "deck", text: "Deck", qty: 1, unitCents: 420000 }] }, ...parts] };
+    parts: [{ kind: "lines" as const, id: "work", items: [{ id: "deck", text: "Deck", qty: 1, unitCents: 420000 }] }, ...parts], ...more };
   const { proposalId } = (await call("propose_document", { document })).structuredContent;
   const { documentId } = (await call("send_document", { proposalId, to: signers.map(s => s.email), totalCents: 420000 })).structuredContent;
   return {
@@ -626,4 +631,102 @@ test("a partial provider failure cannot give the other recipient a sixth email",
   for (let n = 12; n < 30; n++) { k.to(day(n)); await k.run(); }
   assert.deepEqual(k.reminders().map(m => m.to), Array(5).fill(samSigner.email));
   assert.equal(await k.docs.reminders(k.documentId), undefined);
+});
+
+const studio = { name: "Half Light", email: "studio@example.test" };
+const heard = (k: Awaited<ReturnType<typeof setup>>) => k.mailer.sent.filter((one) => one.to === studio.email).map((one) => one.subject);
+
+test("the sender hears once that it is still unsigned, and once if it expires", async (t) => {
+  const k = await setup(t, undefined, [], [samSigner, kitSigner], { from: studio, expiresAt: "2026-12-20T23:00:00Z" });
+  for (let n = 11; n <= 12; n++) { k.to(day(n)); await k.run(); }
+  assert.deepEqual(heard(k), [], "three days pass first");
+  k.to(day(13));
+  await Promise.all([k.run(), k.run(), k.run()]);
+  assert.deepEqual(heard(k), ["Not signed yet: Deck repair"]);
+  const mail = k.mailer.sent.at(-1)!;
+  assert.match(mail.text, /still waiting for a signature/);
+  assert.match(mail.text, /Sam Okafor and Kit Wells/);
+  assert.match(mail.text, new RegExp(`/business/d/${k.documentId}`));
+  for (let n = 14; n <= 20; n++) { k.to(day(n)); await k.run(); }
+  assert.equal(heard(k).length, 1, "one follow-up, not a series");
+  k.to(day(21));
+  await Promise.all([k.run(), k.run()]);
+  assert.deepEqual(heard(k).slice(1), ["Deck repair expired before it was signed"]);
+  assert.match(k.mailer.sent.at(-1)!.text, /expired Dec 20, 2026 without every signature\.\s+To open it for signing again, revise it with a later date\./);
+  for (let n = 22; n <= 28; n++) { k.to(day(n)); await k.run(); }
+  assert.equal(heard(k).length, 2);
+  assert.equal(await k.docs.unsigned.get(k.documentId), undefined);
+});
+
+test("the follow-up waits for reminders to finish, and starts again with a revision", async (t) => {
+  const k = await setup(t, undefined, [], [samSigner], { from: studio });
+  await k.set(2);
+  const days: number[] = [];
+  for (let n = 11; n <= 31; n++) {
+    k.to(day(n));
+    const before = heard(k).length;
+    await k.run();
+    if (heard(k).length > before) days.push(n);
+  }
+  assert.equal(k.reminders().length, 5);
+  assert.deepEqual(days, [23], "the last reminder went on the 20th");
+
+  const { id: _id, ...doc } = (await k.service.doc(k.documentId)).doc;
+  const rev = await k.call("propose_revision", { documentId: k.documentId, document: { ...doc, title: "Deck and stairs" }, note: "Stairs too." });
+  await k.call("send_document", { proposalId: rev.structuredContent.proposalId, to: [samSigner.email], totalCents: rev.structuredContent.totalCents });
+  k.to("2027-01-02T15:20:00Z"); await k.run();
+  assert.equal(heard(k).length, 1);
+  k.to("2027-01-03T15:20:00Z"); await k.run();
+  assert.equal(heard(k).at(-1), "Not signed yet: Deck and stairs");
+});
+
+test("a signed or withdrawn agreement, or one sent only to yourself, is never followed up", async (t) => {
+  const gone = await setup(t, undefined, [], [samSigner], { from: studio });
+  await gone.service.withdraw(gone.documentId);
+  const self = await setup(t, undefined, [], [{ id: "me", name: "Half Light", email: studio.email }], { from: studio });
+  const before = heard(self).length;
+  for (const k of [gone, self]) for (const n of [13, 14, 20]) { k.to(day(n)); await k.run(); }
+  assert.deepEqual(heard(gone), []);
+  assert.equal(heard(self).length, before);
+});
+
+test("the sender hears when an email comes back, and can try again", async (t) => {
+  const k = await setup(t, undefined, [], [samSigner, kitSigner], { from: studio });
+  const invite = k.mailer.sent.find((one) => one.to === samSigner.email)!;
+  const post = (event: object, { secret = HOOK, at = Date.now(), id = "msg_1" } = {}) => {
+    const body = JSON.stringify(event), sent = String(Math.floor(at / 1000));
+    const signature = createHmac("sha256", Buffer.from(secret.slice(6), "base64")).update(`${id}.${sent}.${body}`).digest("base64");
+    return fetch(k.publicUrl + "/api/resend/webhook", { method: "POST", body, headers: { "content-type": "application/json", "svix-id": id, "svix-timestamp": sent, "svix-signature": `v1,AAAA v1,${signature}` } });
+  };
+  const bounced = (tags: object | undefined, type = "email.bounced") => ({ type, data: { to: [samSigner.email], bounce: { type: "Permanent" }, ...(tags ? { tags } : {}) } });
+
+  // Only Resend can say so, only lately, and only about a signing email.
+  assert.equal((await post(bounced(invite.tags), { secret: "whsec_" + Buffer.from("another").toString("base64") })).status, 400);
+  assert.equal((await post(bounced(invite.tags), { at: Date.now() - 600_000 })).status, 400);
+  assert.equal((await fetch(k.publicUrl + "/api/resend/webhook", { method: "POST", body: "{}" })).status, 400);
+  for (const event of [bounced(invite.tags, "email.delivered"), bounced(undefined), bounced({ ...invite.tags, rev: "9" }), bounced({ ...invite.tags, doc: "A".repeat(22) })])
+    assert.equal((await post(event)).status, 200);
+  assert.deepEqual(heard(k), []);
+
+  assert.equal((await post(bounced(invite.tags))).status, 200);
+  assert.equal((await post(bounced(invite.tags), { id: "msg_2" })).status, 200);
+  assert.deepEqual(heard(k), ["Sam Okafor didn’t get Deck repair"]);
+  assert.match(k.mailer.sent.at(-1)!.text, /sam@example\.test came back/);
+  assert.deepEqual((await k.docs.delivery(k.documentId))!.failed, ["sam"]);
+
+  const cookie = (await fetch(k.publicUrl + "/business/signin", { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "key=a-local-business-key" })).headers.get("set-cookie")!.split(";")[0]!;
+  const page = await (await fetch(`${k.publicUrl}/business/d/${k.documentId}`, { headers: { cookie } })).text();
+  assert.match(page, /The email to Sam Okafor came back\. Check the address/);
+  const sent = k.mailer.sent.length;
+  await fetch(`${k.publicUrl}/business/d/${k.documentId}/send`, { method: "POST", redirect: "manual", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: "signer=sam&retry=1" });
+  const [again, ...rest] = k.mailer.sent.slice(sent);
+  assert.equal(again!.to, samSigner.email);
+  assert.equal(rest.length, 0);
+  assert.notEqual(again!.idempotencyKey, invite.idempotencyKey, "Resend would answer a repeated key without sending");
+  assert.deepEqual((await k.docs.delivery(k.documentId))!.failed, []);
+
+  // Once they have signed, or the agreement moved on, old news changes nothing.
+  await k.service.withdraw(k.documentId);
+  assert.equal((await post(bounced(invite.tags), { id: "msg_3" })).status, 200);
+  assert.equal(heard(k).length, 1);
 });

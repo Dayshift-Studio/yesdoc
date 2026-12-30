@@ -8,6 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { reserveReminder, updateDelivery, type Delivery, type DeliveryUpdate, type ReminderAttempt } from "./delivery.ts";
 import { OWNER } from "./accounts.ts";
 import type { PayReminders } from "./pay-reminders.ts";
+import type { Unsigned } from "./unsigned.ts";
 import { leased, type Reminders } from "./reminders.ts";
 
 export type IndexedDoc = { docId: string; createdAt: string; owner: string; delivery?: Delivery; reminders?: Reminders };
@@ -45,6 +46,8 @@ export interface DocIndex {
   settleReminders(docId: string, claimed: Reminders, next?: Reminders): Promise<void>;
   /** The payment reminders the sender turned on for signed agreements. */
   payReminders: DueRows<PayReminders>;
+  /** Agreements out for signing, until the sender has heard they are still unsigned or expired. */
+  unsigned: DueRows<Unsigned>;
   /** Without an owner, the document belongs to the holder of the business key. */
   add(docId: string, at: string, owner?: string): Promise<void>;
   /** The newest documents first: one business's, or with no owner given, all of them. */
@@ -158,6 +161,7 @@ export function memoryDocIndex(): DocIndex {
   const rows: LocalRow[] = [];
   return {
     payReminders: memoryDueRows(),
+    unsigned: memoryDueRows(),
     delivery: async (id) => status.get(id),
     recordDelivery: async (id, event) => {
       status.set(id, updateDelivery(status.get(id), event));
@@ -227,6 +231,8 @@ export function sqliteDocIndex(db: DatabaseSync, { readOnly = false } = {}): Doc
     db.exec("CREATE INDEX IF NOT EXISTS host_reminders_by_due ON host_reminders(due_at)");
     db.exec("CREATE TABLE IF NOT EXISTS host_pay_reminders (doc_id TEXT PRIMARY KEY, due_at TEXT NOT NULL, row TEXT NOT NULL) STRICT");
     db.exec("CREATE INDEX IF NOT EXISTS host_pay_reminders_by_due ON host_pay_reminders(due_at)");
+    db.exec("CREATE TABLE IF NOT EXISTS host_unsigned (doc_id TEXT PRIMARY KEY, due_at TEXT NOT NULL, row TEXT NOT NULL) STRICT");
+    db.exec("CREATE INDEX IF NOT EXISTS host_unsigned_by_due ON host_unsigned(due_at)");
     db.exec("CREATE INDEX IF NOT EXISTS host_docs_by_created ON host_docs(created_at)");
     db.exec("CREATE INDEX IF NOT EXISTS host_docs_by_owner ON host_docs(owner, created_at)");
   }
@@ -252,6 +258,7 @@ export function sqliteDocIndex(db: DatabaseSync, { readOnly = false } = {}): Doc
   };
   return {
     payReminders: sqliteDueRows(db, "host_pay_reminders"),
+    unsigned: sqliteDueRows(db, "host_unsigned"),
     delivery: async (id) => read(id),
     recordDelivery: async (id, event) => void changeDelivery(id, before => updateDelivery(before, event)),
     reserveReminder: async (id, attempt) => changeDelivery(id, before => reserveReminder(before, reminders(id), attempt)),
