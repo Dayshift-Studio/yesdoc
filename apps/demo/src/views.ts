@@ -581,7 +581,7 @@ export function reviewPdfFirst(): Html {
 }
 
 /** Try it on yourself: paste what an assistant wrote, get it in your own inbox, and sign it. */
-export function tryIt(o: { text: string; email: string; submission?: string; problems?: Problem[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; open?: { claude: string; chatgpt: string }; mailed?: boolean; title?: string; demo?: boolean; byEmail?: boolean }): Html {
+export function tryIt(o: { text: string; email: string; submission?: string; problems?: Problem[]; warnings?: string[]; error?: string; ready?: Pick<Doc, "title" | "from" | "parts" | "currency">; sentTo?: string; link?: string; open?: { claude: string; chatgpt: string }; mailed?: boolean; title?: string; demo?: boolean; byEmail?: boolean }): Html {
   if (o.sentTo)
     return html`<section class="entry-intro">
       <h1>Now be the client.</h1>
@@ -607,7 +607,8 @@ export function tryIt(o: { text: string; email: string; submission?: string; pro
     ${o.ready ? html`<h2>${o.ready.title}</h2><p class="sub">From ${o.ready.from.name}</p>
       <details class="entry-preview"><summary>Read it over first</summary>
         ${o.ready.parts.map((part) => html`${onlyIf(part, o.ready!)}${readOver(part, o.ready!.currency)}`)}
-      </details>` : ""}
+      </details>
+      ${o.warnings?.length ? html`<div class="notice" role="status"><p><strong>Check these first</strong></p><ul>${o.warnings.map((one) => html`<li>${one}</li>`)}</ul></div>` : ""}` : ""}
     <form method="post" action="/try">
       ${o.submission ? html`<input type="hidden" name="submission" value="${o.submission}">` : ""}
       ${o.ready

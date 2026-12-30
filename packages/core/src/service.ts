@@ -793,6 +793,7 @@ export class SigningService {
       stepPaymentCount: frozen.change?.stepPaymentCount,
       done: state.done,
       shown: (partId) => kept.has(partId),
+      signedCents: Object.fromEntries(frozen.parts.flatMap((part) => (part.kind === "schedule" && !part.steps.some((step) => step.every) ? part.steps.flatMap((step) => (step.cents === undefined ? [] : [[step.id, step.cents]])) : []))),
     });
   }
 

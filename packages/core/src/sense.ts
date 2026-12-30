@@ -85,6 +85,23 @@ export function checkSense(doc: Doc, today: string): Problem[] {
   const ladder = doc.parts.findIndex((part) => part.kind === "ladder" && part.rungs.some((rung) => rung.percent > 0));
   if (no && yes) say(yes.at, `It says there are no refunds and also promises one: ${quote(no.text)} and ${quote(yes.text)}`);
   else if (no && ladder >= 0) say(no.at, `It says ${quote(no.text)}, but the refund steps give money back.`);
+  // The same about a deposit alone, which often sits in the payment steps or in one sentence with its opposite.
+  const deposits = [
+    // "It is non-refundable but is returned if…": the second half is still about the deposit.
+    ...said.flatMap((one) => one.text.split(/,? (?=but\b|however\b|and (?:is|will be|gets?)\b)/i).map((text, i) => ({ at: one.at, whole: one.text, text: i && /\b(?:deposit|retainer)\b/i.test(one.text) ? `the deposit ${text}` : text }))),
+    ...doc.parts.flatMap((part, i) => (part.kind === "schedule" ? part.steps : part.kind === "lines" ? part.items : []).map((one) => ({ at: `parts[${i}]`, whole: one.text, text: one.text }))),
+  ];
+  const NEVER_BACK = /\b(?:non-?\s?refundable|not (?:be )?(?:refundable|refunded)|no refunds?)\b/gi;
+  const timed = /\b(?:days?|weeks?|months?|before|after|within|until|unless|except|less|minus|other than|remaining|balance)\b/i;
+  const givesBack = ({ text }: Said) => {
+    const rest = text.replace(NEVER_BACK, " ");
+    return /\b(?:full(?:y)? refund(?:ed|able)?|refund(?:s|ed)? (?:it |them |(?:the|their|your|this) (?:deposit|retainer) )?in full|money[- ]back|(?:deposit|retainer)\b[^.]{0,40}\b(?:refunded|returned|given back)|(?:refund|return|give back)s? (?:the|their|your|this) (?:deposit|retainer))\b/i.test(rest)
+      && !/\b(?:no|not|never|without)\b/i.test(rest) && !timed.test(rest) && !ours.test(rest);
+  };
+  const back = deposits.find(givesBack);
+  // One that is kept only "if" something happens agrees with one that is otherwise returned, unless one sentence says both.
+  const keeps = back && deposits.find((one) => /\b(?:deposit|retainer)\b/i.test(one.text) && one.text.search(NEVER_BACK) >= 0 && !timed.test(one.text) && (one === back || !/\bif\b/i.test(one.text)));
+  if (keeps && back && !(no && yes)) say(back.at, `It says the deposit isn't refundable and also gives it back: ${keeps.whole === back.whole ? quote(keeps.whole) : `${quote(keeps.whole)} and ${quote(back.whole)}`}`);
   const stuck = said.find(({ text }) => /\b(?:can(?:not|'t|’t) be cancell?ed|non-?cancell?able|no cancell?ations?)\b/i.test(text) && !depends.test(text));
   const free = said.find(({ text }) => /\bcancell?(?:ed)?\b[^.]{0,20}\b(?:at )?any ?time\b/i.test(text) && !/\b(?:cannot|can't|can’t|not)\b/i.test(text));
   if (stuck && free) say(free.at, `It says it can't be cancelled and also that it can be at any time: ${quote(stuck.text)} and ${quote(free.text)}`);
@@ -120,6 +137,14 @@ export function checkSense(doc: Doc, today: string): Problem[] {
     });
   });
   return out;
+}
+
+/** What a person's own request asks for twice, two different ways: the draft
+ * may quietly keep one side of it, or neither, so it is read before that. */
+export function conflictsIn(words: string): string[] {
+  const text = words.replace(/,?\s+(?=(?:but|however|yet)\b)/gi, "\n");
+  const doc = { yesdoc: 1, id: "said", title: "", date: "0001-01-01", from: { name: "" }, to: { name: "" }, signers: [], currency: "CAD", parts: [{ kind: "text", id: "said", text }] } as unknown as Doc;
+  return checkSense(doc, "0001-01-01").map((one) => one.problem);
 }
 
 /** Everything a sender should read before sending a document that passed `check`: payments that don't add up, then words that disagree. */

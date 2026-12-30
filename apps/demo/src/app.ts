@@ -3533,7 +3533,8 @@ export function createApp(options: AppOptions) {
   }
 
   type Revise = views.Revise;
-  type Sent = { input: DocInput | DraftInput; note: string; again: (status: number, problems: string[]) => void };
+  /** `again` takes what is wrong twice over: for the page that edits the data, and in plain words for the form. */
+  type Sent = { input: DocInput | DraftInput; note: string; again: (status: number, problems: string[], plain?: string[]) => void };
 
   function partsPage(ctx: Ctx, status: number, json: string, revise?: Revise, problems?: string[], note?: string) {
     show(ctx, status, {
@@ -3583,7 +3584,7 @@ export function createApp(options: AppOptions) {
       return undefined;
     }
     try {
-      return { input: readDraft(fields), note, again: (status, problems) => draftPage(ctx, status, fields, revise, problems[0]) };
+      return { input: readDraft(fields), note, again: (status, problems, plain) => draftPage(ctx, status, fields, revise, (plain ?? problems)[0]) };
     } catch (problem) {
       if (!(problem instanceof FormError)) throw problem;
       draftPage(ctx, 400, fields, revise, problem.message);
@@ -3593,7 +3594,7 @@ export function createApp(options: AppOptions) {
 
   /** Everything the service found wrong with a document, each as a line that says where. */
   /** The same, for a page with no data on it to point into. */
-  const plainOf = (problem: YesdocError, doc?: { parts?: unknown[] }) => {
+  const plainOf = (problem: YesdocError, doc?: { parts?: unknown[]; signers?: unknown }) => {
     const all = problem.details.problems as Problem[] | undefined;
     return all?.length ? plainProblems(all, doc) : [plainProblem({ at: "", problem: problem.message }, doc)];
   };
@@ -3611,7 +3612,7 @@ export function createApp(options: AppOptions) {
       ({ docId } = await service.create(await stamp(sent.input, ctx.account), sent.note || undefined));
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
-      return sent.again(400, problemsOf(problem));
+      return sent.again(400, problemsOf(problem), plainOf(problem, sent.input as DocInput));
     }
     await fileDoc(docId, ctx.account);
     const mailed = await mailLink(docId, 1);
@@ -3657,7 +3658,7 @@ export function createApp(options: AppOptions) {
       else ({ rev: revision } = await service.revise(docId, input, sent.note, undefined, state.rev));
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
-      return sent.again(400, problemsOf(problem));
+      return sent.again(400, problemsOf(problem), plainOf(problem, sent.input as DocInput));
     }
     const mailed = await mailLink(docId, revision, sent.note);
     const did = change ? "proposed" : "revised";
@@ -4200,7 +4201,7 @@ export function createApp(options: AppOptions) {
       ({ docId } = await service.create(await stamp(input, ctx.account)));
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
-      return reply(400, { error: problemsOf(problem) });
+      return reply(400, { error: plainOf(problem, input) });
     }
     await fileDoc(docId, ctx.account);
     const mailed = await mailLink(docId, 1);
@@ -4232,7 +4233,7 @@ export function createApp(options: AppOptions) {
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
       const status = problem.code === "revised" ? 409 : 400;
-      return reply(status, { error: problemsOf(problem).join(" ") });
+      return reply(status, { error: plainOf(problem, input).join(" ") });
     }
     const mailed = await mailLink(docId, revision, revisionNote);
     const kind = change ? "proposed" : "revised";
@@ -5440,7 +5441,7 @@ export function createApp(options: AppOptions) {
     if (!sends) throw new HttpError(404, "This install does not take documents from outside.");
     const render = (status: number, o: Parameters<typeof views.tryIt>[0]) => o.problems?.some(one => one.at === "form")
       ? show(ctx, status, { title: "Review the PDF", side: "public", body: views.reviewPdfFirst() })
-      : show(ctx, status, { title: "Try the client view", side: "public", scripts: ["/static/app.js"], body: views.tryIt({ ...o, submission: randomBytes(16).toString("base64url"), demo: options.demo, byEmail: Boolean(options.accounts) }) });
+      : show(ctx, status, { title: "Try the client view", side: "public", scripts: ["/static/app.js"], body: views.tryIt({ ...o, warnings: o.ready ? plainProblems(warningsFor({ ...o.ready, id: "try" } as Doc, today()), o.ready) : [], submission: randomBytes(16).toString("base64url"), demo: options.demo, byEmail: Boolean(options.accounts) }) });
     if (ctx.req.method !== "POST") {
       const receipt = ctx.url.searchParams.get("sent");
       if (receipt !== null) {
@@ -5969,10 +5970,14 @@ export function createApp(options: AppOptions) {
           const document = quoteOf(fields);
           const id = WEB_QUOTE_PREFIX + randomBytes(16).toString("base64url");
           const reply = await connector.proposeTrade(ctx.account!, document, id);
-          if (reply.isError) return display(reply.content[0]?.text ?? "Review your details and try again.");
+          if (reply.isError) {
+            const wrong = reply.structuredContent?.problems as Problem[] | undefined;
+            return display(wrong?.length ? plainProblems(wrong, document).join(" ") : reply.content[0]?.text ?? "Review your details and try again.");
+          }
           return redirect(ctx, `/business/proposed/${id}`);
         } catch (e) {
-          if (e instanceof YesdocError || e instanceof FormError) return display(e.message);
+          if (e instanceof YesdocError) return display(plainOf(e, { signers: [{ email: fields.signer_email }] }).join(" "));
+          if (e instanceof FormError) return display(e.message);
           throw e;
         }
       }

@@ -124,7 +124,10 @@ function sameChild(a: Rec, b: Rec): boolean {
 /** A title without the client, dates and numbers: what kind of agreement it is. */
 export function kindOfTitle(title: string, client = ""): string {
   let out = title.replace(new RegExp(`\\b(${MONTHS})\\.?\\s+\\d{1,2}(st|nd|rd|th)?(,?\\s+\\d{4})?`, "gi"), " ").replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ");
-  for (const name of namesOf(client)) out = out.replace(new RegExp(`\\b${escape(name)}('s)?\\b`, "gi"), " ");
+  // A first name only as it is written: a client called "Test Client" doesn't take the TEST out of "TEST ONLY".
+  for (const [i, name] of namesOf(client).entries()) out = out.replace(new RegExp(`\\b${escape(name)}('s)?\\b`, i ? "g" : "gi"), " ");
+  // A label for the sender's own tracking says nothing about the job.
+  out = out.replace(/^\s*(?:(?:TEST|DRAFT|SAMPLE|DEMO|COPY|ONLY)\b\s*)+[-–—:|]\s*(\S)/, (_, first: string) => first.toUpperCase());
   out = out.replace(/[⁣]client[⁣]/g, " ").replace(/\b\d+\b/g, " ");
   out = out.replace(/\s+(for|with|to|at)\s*([-–—:·,|]\s*)?$/i, " ").replace(/\s+(for|with|to|at)\s+(?=[-–—:·,|])/gi, " ");
   out = out.replace(/\s*[-–—:·,|]+\s*$/g, "").replace(/^\s*[-–—:·,|]+\s*/g, "").replace(/\s*([-–—:·|])\s*[-–—:·|]+\s*/g, " $1 ");
