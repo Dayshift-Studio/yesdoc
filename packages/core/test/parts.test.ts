@@ -388,3 +388,26 @@ test("nobody signs an agreement that comes to less than zero", () => {
   (start.parts[1] as any).items[1].on = true;
   assert.throws(() => checkDoc(start), /can't start below zero/);
 });
+
+test("a date left in a question that is hidden now sets no due date", () => {
+  const doc: Doc = {
+    yesdoc: 1, id: "d2", title: "Party", from: { name: "Half Light" }, to: { name: "Pat" }, date: "2026-12-01", currency: "CAD",
+    signers: [{ id: "s1", name: "Pat", email: "pat@example.com" }],
+    parts: [
+      { kind: "lines", id: "work", items: [
+        { id: "photos", text: "Photos", qty: 1, unitCents: 100000 },
+        { id: "event", text: "Event day", qty: 1, unitCents: 50000, kind: "optional", on: true },
+      ] },
+      { kind: "field", id: "day", ask: "Which day?", type: "date", when: { line: "event" } },
+      { kind: "schedule", id: "pay", steps: [{ id: "balance", text: "Balance", rest: true, due: { field: "day", days: -7 } }] },
+    ],
+  };
+  assert.deepEqual(check(doc), []);
+  const dueWith = (event: boolean) => {
+    const { shown } = previewDoc(doc, { on: { event }, field: { day: "2027-02-01" } });
+    const pay = shown.parts.find((part) => part.id === "pay")!;
+    return pay.kind === "schedule" ? pay.steps[0]!.date : assert.fail();
+  };
+  assert.equal(dueWith(true), "2027-01-25");
+  assert.equal(dueWith(false), undefined);
+});

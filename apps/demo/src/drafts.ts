@@ -63,7 +63,8 @@ export function taxAfterEdit(draft: Draft, moves: unknown) {
 export interface Drafts {
   get(id: string): Promise<Draft | undefined>;
   add(draft: Draft): Promise<void>;
-  /** Saves `next` only if the draft is still at `rev` (and `next.rev` is `rev + 1`): false when someone else moved it first. */
+  /** What the person tried on the page since `next` was read is kept.
+   * Saves `next` only if the draft is still at `rev` (and `next.rev` is `rev + 1`): false when someone else moved it first. */
   save(rev: number, next: Draft): Promise<boolean>;
   /** Keeps what the person tried on the page, without a new revision. */
   tried(id: string, answers: Answers, at: string): Promise<void>;
@@ -105,7 +106,7 @@ export function memoryDrafts(): Drafts {
     async save(rev, next) {
       const now = all.get(next.id);
       if (!now || now.rev !== rev || next.rev !== rev + 1) return false;
-      all.set(next.id, structuredClone(next));
+      all.set(next.id, structuredClone(now.answeredAt ? { ...next, answers: now.answers, answeredAt: now.answeredAt } : next));
       return true;
     },
     async tried(id, answers, at) {
@@ -136,11 +137,11 @@ export function sqliteDrafts(db: DatabaseSync): Drafts {
     },
     async save(rev, next) {
       if (next.rev !== rev + 1) return false;
-      return db.prepare("UPDATE host_drafts SET rev = ?, body = ? WHERE id = ? AND rev = ?").run(next.rev, JSON.stringify(next), next.id, rev).changes > 0;
+      return db.prepare(`UPDATE host_drafts SET rev = ?1, body = CASE WHEN json_extract(body, '$.answeredAt') IS NULL THEN ?2
+        ELSE json_set(?2, '$.answers', json_extract(body, '$.answers'), '$.answeredAt', json_extract(body, '$.answeredAt')) END WHERE id = ?3 AND rev = ?4`).run(next.rev, JSON.stringify(next), next.id, rev).changes > 0;
     },
     async tried(id, answers, at) {
-      const now = read(db.prepare("SELECT body FROM host_drafts WHERE id = ?").get(id));
-      if (now) db.prepare("UPDATE host_drafts SET body = ? WHERE id = ? AND rev = ?").run(JSON.stringify({ ...now, answers, answeredAt: at }), id, now.rev);
+      db.prepare("UPDATE host_drafts SET body = json_set(body, '$.answers', json(?), '$.answeredAt', ?) WHERE id = ?").run(JSON.stringify(answers), at, id);
     },
     countSince: async (owner, since) => Number((db.prepare("SELECT COUNT(*) AS n FROM host_drafts WHERE owner = ? AND created_at >= ?").get(owner, since) as { n: number }).n),
     recent: async (owner, limit) =>

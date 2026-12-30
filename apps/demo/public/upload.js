@@ -995,6 +995,9 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
   }
 
   const sendBtn = el("button", "wide", sendLabel);
+  // Names this editor, so a double press or a retry sends one agreement.
+  const newSendId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  let sendId = newSendId();
   sendBtn.type = "button";
   sendBtn.addEventListener("click", async () => {
     sendErr.hidden = true;
@@ -1090,13 +1093,14 @@ function openStudio(fileName, uploaded, sourceNames = [fileName], seed = null) {
           ...(cc.length ? { cc } : {}),
           ...(expiresAt ? { expiresAt } : {}),
           ...(nativeMode ? { ...converted, proof: uploaded.proof } : { places: cleanPlaces, fills: cleanFills }),
-          ...(isReviseMode ? { revisionNote: state.revisionNote.trim(), baseRev: seed.baseRev } : {}),
+          ...(isReviseMode ? { revisionNote: state.revisionNote.trim(), baseRev: seed.baseRev } : nativeMode ? {} : { sendId }),
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || (self && (!data.ok || !data.docId || !data.url))) {
         sendBtn.disabled = false;
         sendBtn.textContent = nativeMode ? "Review YesDoc" : sendLabel;
+        if (data.code === "send_changed") sendId = newSendId();
         if (data.field === "expiresAt") return showExpiryError();
         if (nativeMode && data.field === "logo" && data.logo) return approval.reviewLogo(data.logo);
         const msg = Array.isArray(data.error) ? data.error.join(" ") : data.error;

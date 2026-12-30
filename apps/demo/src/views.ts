@@ -213,6 +213,7 @@ function scheduleDetails(state: DocState, due: Obligations, currency: string, op
             ${
               options.business && step.part !== due.term?.id && !settled && step.cents === undefined
                 ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/done">
+                    <input type="hidden" name="reviewedHead" value="${state.head.hash}">
                     <input name="note" maxlength="200" placeholder="A line for the client (optional)" aria-label="A line for the client (optional)">
                     <button class="quiet">Mark done</button>
                   </form>`
@@ -220,7 +221,7 @@ function scheduleDetails(state: DocState, due: Obligations, currency: string, op
             }
             ${
               options.business && step.part !== due.term?.id && step.status === "done"
-                ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/reopen"><button class="link">Not done after all</button></form>`
+                ? html`<form class="due-act" method="post" action="/business/d/${id}/step/${step.id}/reopen"><input type="hidden" name="reviewedHead" value="${state.head.hash}"><button class="link">Not done after all</button></form>`
                 : ""
             }
             ${
@@ -1256,7 +1257,7 @@ function signedCopyHint(options: { mails: boolean; accountCopy?: string }) {
     : "";
 }
 
-export function draftForm(options: { fields: Fields; error?: string; revise?: Revise; mails: boolean; accountCopy?: string }): Html {
+export function draftForm(options: { fields: Fields; sendId: string; error?: string; revise?: Revise; mails: boolean; accountCopy?: string }): Html {
   const { fields, revise } = options;
   return html`${revise ? html`<a class="back" href="/business/d/${revise.docId}">${backArrow} ${revise.title}</a>` : ""}
     <header class="page-head">
@@ -1270,7 +1271,7 @@ export function draftForm(options: { fields: Fields; error?: string; revise?: Re
     ${requestContext(revise?.requestText)}
     ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
     <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
-      ${revise ? html`<input type="hidden" name="baseRev" value="${revise.rev}">` : ""}
+      ${revise ? html`<input type="hidden" name="baseRev" value="${revise.rev}">` : html`<input type="hidden" name="sendId" value="${options.sendId}">`}
       ${draftFields(fields)}
       <section class="card">
         <h2>${revise ? (revise.change ? "Send the change order" : "Send the revision") : "Send"}</h2>
@@ -1355,7 +1356,7 @@ function describe(line: LogLine, currency: string, invoices: DocState["invoices"
 }
 
 /** The page for writing a document as parts, the way an agent would. */
-export function jsonForm(options: { json: string; note?: string; problems?: string[]; revise?: Revise; mails: boolean; accountCopy?: string }): Html {
+export function jsonForm(options: { json: string; sendId: string; note?: string; problems?: string[]; revise?: Revise; mails: boolean; accountCopy?: string }): Html {
   const { revise } = options;
   return html`${revise ? html`<a class="back" href="/business/d/${revise.docId}">${backArrow} ${revise.title}</a>` : ""}
     <header class="page-head">
@@ -1374,7 +1375,7 @@ export function jsonForm(options: { json: string; note?: string; problems?: stri
     ${revise?.change ? notice("info", "This document is signed. Change it below and send: the signer sees exactly what changed and signs the change. Until they do, the signed version stands.") : ""}
     <form method="post" action="${revise ? `/business/d/${revise.docId}/${revise.change ? "change" : "revise"}` : "/business/new"}" class="draft">
       <section class="card">
-        ${revise ? html`<input type="hidden" name="baseRev" value="${revise.rev}">` : ""}
+        ${revise ? html`<input type="hidden" name="baseRev" value="${revise.rev}">` : html`<input type="hidden" name="sendId" value="${options.sendId}">`}
         <h2>The document</h2>
         <p class="hint">This is what an agent writes: a list of parts from the YesDoc schema. Parts can be a heading, text, a notice, priced lines, a choice, a field to fill in, or a statement to acknowledge. Leave out "id": it is set when you send.</p>
         <label class="field"><span>Document, as JSON</span><textarea name="json" rows="28" class="code" spellcheck="false" required>${options.json}</textarea></label>

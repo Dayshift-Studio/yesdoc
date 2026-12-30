@@ -3,7 +3,7 @@
 // turns a draft back into fields for revising. The service checks the draft
 // again when it is sent.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import { canonical, draftToDoc, money, rateSays, type Doc, type DocInput, type Draft, type DraftInput, type Item } from "@yesdoc/core";
 
@@ -45,6 +45,10 @@ export function dollars(value: number): string {
   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
 }
 
+/** Names one filled-in editor, so sending it twice makes one agreement. */
+export const SEND_ID = /^[a-f0-9]{32}$/;
+export const newSendId = () => randomBytes(16).toString("hex");
+
 export function rowCount(fields: Fields): number {
   const rows = Number(fields.rows);
   return Number.isInteger(rows) && rows > 0 ? Math.min(rows, MAX_ROWS) : SPARE_ROWS + 1;
@@ -54,6 +58,9 @@ export function rowCount(fields: Fields): number {
 export function readDraft(fields: Fields): DraftInput {
   const get = (name: string) => (fields[name] ?? "").trim();
   const optional = (name: string) => get(name) || undefined;
+
+  // The same submission sent twice must read as the same document, line ids included.
+  const newLineId = (row: number) => `l${SEND_ID.test(get("sendId")) ? createHash("sha256").update(`line:${get("sendId")}:${row}`).digest("hex").slice(0, 16) : randomBytes(8).toString("hex")}`;
 
   const currency = (get("currency") || "CAD").toUpperCase();
   const items: Item[] = [];
@@ -66,7 +73,7 @@ export function readDraft(fields: Fields): DraftInput {
     const asked = get(`i${k}_qty`) || "1";
     const part = /^\d{0,6}\.\d{1,2}$/.test(asked) && Number(asked) % 1 !== 0 && !get(`i${k}_min`) && !get(`i${k}_max`);
     const item: Item = {
-      id: get(`i${k}_id`) || `l${randomBytes(4).toString("hex")}`,
+      id: get(`i${k}_id`) || newLineId(k),
       text,
       qty: part ? 1 : whole(asked.replace(/\.0+$/, ""), `${label}: quantity`),
       unitCents: cents(get(`i${k}_price`) || "0", `${label}: price`),

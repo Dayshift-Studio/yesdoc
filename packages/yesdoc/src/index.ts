@@ -63,7 +63,7 @@ export function checkDraft(draft: unknown): Problem[] {
 }
 
 /**
- * Point every address at the same person and drop all copies. Direct self-tests
+ * Point every address at the same person and drop all copies and signer phones. Direct self-tests
  * require one signer. Never silently delete roles from a multi-signer draft.
  */
 export function toSelf<T extends object>(draft: T, email: string): Omit<T, "cc"> {
@@ -72,7 +72,7 @@ export function toSelf<T extends object>(draft: T, email: string): Omit<T, "cc">
   const toName = (d.to as { name?: unknown } | undefined)?.name;
   const signers = Array.isArray(d.signers) && d.signers.length ? (d.signers as Record<string, unknown>[]) : [{ id: "s1", name: typeof toName === "string" ? toName : "You" }];
   const { cc: _copies, ...trial } = d;
-  return { ...trial, from: { ...from, email }, signers: signers.map((one) => ({ ...one, email })) } as T;
+  return { ...trial, from: { ...from, email }, signers: signers.map(({ phone: _phone, ...one }) => ({ ...one, email })) } as T;
 }
 
 /** Prefill the trial with fictional data only. URLs can appear in browser history and logs. */

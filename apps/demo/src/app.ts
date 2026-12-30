@@ -110,7 +110,7 @@ import { slotKey, slotTime, scheduleTitle, verifySchedule } from "./schedule-vie
 import { requestProof, type RequestFields, type CodePrompt, type ProofFields } from "./request-proof.ts";
 import { requestPanel, confirmRequest, codeControls } from "./request-view.ts";
 import * as asksView from "./asks-view.ts";
-import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, sampleDoc, sampleFields, withSampleClients, type Fields } from "./draft-form.ts";
+import { cents, docToDraft, fieldsOf, FormError, MAX_ROWS, readDraft, rowCount, SEND_ID, newSendId, sampleDoc, sampleFields, withSampleClients, type Fields } from "./draft-form.ts";
 import { pdfApproval } from "./pdf-approval.ts";
 import { escape, html, page, setStaticVersions, staticVersion, type PageOptions, inList } from "./html.ts";
 import { signingOrder } from "./signing-order.ts";
@@ -2859,13 +2859,14 @@ export function createApp(options: AppOptions) {
   /** The business says a step of the signed schedule is done, or takes that back. */
   async function markStep(ctx: Ctx, docId: string, stepId: string, how: "done" | "reopen") {
     const body = await form(ctx);
+    const reviewedHead = body.get("reviewedHead") ?? "";
     try {
       if (how === "reopen") {
-        await service.reopenStep(docId, stepId);
+        await service.reopenStep(docId, stepId, reviewedHead);
         return redirect(ctx, `/business/d/${docId}?did=step-reopened#due`);
       }
       const note = (body.get("note") ?? "").trim();
-      await service.markStep(docId, stepId, note);
+      await service.markStep(docId, stepId, note, reviewedHead);
       const state = await service.state(docId);
       const doc = await frozenOf(docId, state.signed!.n);
       const step = (await service.obligations(docId))?.steps.find((one) => one.id === stepId);
@@ -2873,6 +2874,7 @@ export function createApp(options: AppOptions) {
       const mailed = await signedNotice(docId, doc.n, `Done: ${step?.text ?? stepId}`, [`marked "${step?.text ?? stepId}" as done under "${doc.title}".`, note, next ? `Next: ${stepLine(next, doc.currency)}` : ""]);
       redirect(ctx, `/business/d/${docId}?did=${options.links && !mailed ? "step-done-unmailed#delivery-status" : "step-done#due"}`);
     } catch (problem) {
+      if (problem instanceof LogConflict) return staleBilling(ctx, docId, "due");
       if (!(problem instanceof YesdocError)) throw problem;
       return businessDoc(ctx, docId, { error: problem.message }, 400);
     }
@@ -3524,24 +3526,26 @@ export function createApp(options: AppOptions) {
   }
 
   function draftPage(ctx: Ctx, status: number, fields: Fields, revise?: { docId: string; title: string; rev: number }, error?: string) {
+    const sendId = sendIdOf(fields.sendId);
     show(ctx, status, {
       title: revise ? `Revise ${revise.title}` : "New document",
       side: "business",
       wide: true,
-      body: views.draftForm({ fields, revise, error, mails: Boolean(options.links), accountCopy: ctx.email }),
+      body: views.draftForm({ fields, sendId, revise, error, mails: Boolean(options.links), accountCopy: ctx.email }),
     });
   }
 
   type Revise = views.Revise;
   /** `again` takes what is wrong twice over: for the page that edits the data, and in plain words for the form. */
-  type Sent = { input: DocInput | DraftInput; note: string; again: (status: number, problems: string[], plain?: string[]) => void };
+  type Sent = { input: DocInput | DraftInput; note: string; sendId?: string; again: (status: number, problems: string[], plain?: string[], sendId?: string) => void };
+  const sendIdOf = (given?: string) => given && SEND_ID.test(given) ? given : newSendId();
 
-  function partsPage(ctx: Ctx, status: number, json: string, revise?: Revise, problems?: string[], note?: string) {
+  function partsPage(ctx: Ctx, status: number, json: string, revise?: Revise, problems?: string[], note?: string, sendId?: string) {
     show(ctx, status, {
       title: revise ? `Revise ${revise.title}` : "New document",
       side: "business",
       wide: true,
-      body: views.jsonForm({ json, revise, problems, note, mails: Boolean(options.links), accountCopy: ctx.email }),
+      body: views.jsonForm({ json, sendId: sendIdOf(sendId), revise, problems, note, mails: Boolean(options.links), accountCopy: ctx.email }),
     });
   }
 
@@ -3558,7 +3562,7 @@ export function createApp(options: AppOptions) {
     const note = (fields.note ?? "").trim();
     if (body.has("json")) {
       const json = fields.json ?? "";
-      const again = (status: number, problems: string[]) => partsPage(ctx, status, json, revise, problems, note);
+      const again: Sent["again"] = (status, problems, _plain, sendId = fields.sendId) => partsPage(ctx, status, json, revise, problems, note, sendId);
       let input: unknown;
       try {
         input = JSON.parse(json);
@@ -3576,7 +3580,7 @@ export function createApp(options: AppOptions) {
         again(400, [expiredOffer.error]);
         return undefined;
       }
-      return { input: { parts: [], ...rest } as unknown as DocInput, note, again };
+      return { input: { parts: [], ...rest } as unknown as DocInput, note, sendId: fields.sendId, again };
     }
     if (body.has("more")) {
       fields.rows = String(Math.min(rowCount(fields) + 5, MAX_ROWS));
@@ -3584,7 +3588,7 @@ export function createApp(options: AppOptions) {
       return undefined;
     }
     try {
-      return { input: readDraft(fields), note, again: (status, problems, plain) => draftPage(ctx, status, fields, revise, (plain ?? problems)[0]) };
+      return { input: readDraft(fields), note, sendId: fields.sendId, again: (status, problems, plain, sendId = fields.sendId) => draftPage(ctx, status, { ...fields, sendId: sendId ?? "" }, revise, (plain ?? problems)[0]) };
     } catch (problem) {
       if (!(problem instanceof FormError)) throw problem;
       draftPage(ctx, 400, fields, revise, problem.message);
@@ -3603,20 +3607,45 @@ export function createApp(options: AppOptions) {
     return all?.length ? all.map((p) => (p.at === "(document)" ? p.problem : `${p.at}: ${p.problem}`)) : [problem.message];
   };
 
+  /** Makes, files and emails the agreement one filled-in editor describes. The
+   * same editor sent twice (a double press, a retry after a lost reply) lands
+   * on the agreement the first press made, and nobody is emailed again. */
+  async function sendOnce(owner: string | undefined, input: DocInput | DraftInput, sendId: string | undefined, note?: string): Promise<{ docId: string; url: string; mailed?: boolean }> {
+    const docId = (sendId && SEND_ID.test(sendId)
+      ? createHmac("sha256", sessionKey).update(canonical(["editor-send-v1", owner ?? OWNER, sendId])).digest().subarray(0, 16)
+      : randomBytes(16)).toString("base64url");
+    const stamped = await stamp(input, owner);
+    // A retry of a send that already went through is not another send.
+    if (!(await store.logHead(docId))) await sendRoom(owner);
+    let created = true;
+    try {
+      await service.create(stamped, note, docId);
+    } catch (problem) {
+      if (!(problem instanceof LogConflict)) throw problem;
+      created = false;
+      // The business's look may have been found since, so it is not compared.
+      const { brand: _was, ...before } = await service.revision(docId, 1);
+      const { brand: _is, ...again } = { ...stamped, id: docId } as Doc;
+      if (canonical(before) !== canonical(again))
+        throw new YesdocError("send_changed", "This page already sent an agreement with different details. Check your agreements first. To send this one too, press Send again.");
+    }
+    await fileDoc(docId, owner);
+    if (!created) return { docId, url: `/business/d/${docId}?did=existing` };
+    const mailed = await mailLink(docId, 1);
+    return { docId, url: `/business/d/${docId}?did=${options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent"}`, mailed };
+  }
+
   async function createDoc(ctx: Ctx) {
     const sent = await submitted(ctx);
     if (!sent) return;
-    let docId: string;
     try {
-      await sendRoom(ctx.account);
-      ({ docId } = await service.create(await stamp(sent.input, ctx.account), sent.note || undefined));
+      const { url } = await sendOnce(ctx.account, sent.input, sent.sendId, sent.note || undefined);
+      redirect(ctx, url);
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
-      return sent.again(400, problemsOf(problem), plainOf(problem, sent.input as DocInput));
+      const changed = problem.code === "send_changed";
+      return sent.again(changed ? 409 : 400, problemsOf(problem), changed ? [problem.message] : plainOf(problem, sent.input as DocInput), changed ? newSendId() : undefined);
     }
-    await fileDoc(docId, ctx.account);
-    const mailed = await mailLink(docId, 1);
-    redirect(ctx, `/business/d/${docId}?did=${options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent"}`);
   }
 
   async function pricedExtra(ctx: Ctx, docId: string, posted: boolean) {
@@ -3668,6 +3697,7 @@ export function createApp(options: AppOptions) {
   const unconfirmed = (result: string) => ({ error: `${result}. Email unconfirmed. Check with the intended recipient directly. Don’t record this again.` });
   const DID: Record<string, { ok?: string; error?: string }> = {
     sent: { ok: "Sent. Share the link below with the signer." },
+    existing: { ok: `This is the agreement you already made, so there is still just one.${options.links ? " Check below that the email went out." : ""}` },
     "step-done": { ok: "Marked done. Your client sees it on their link." },
     "step-done-unmailed": unconfirmed("Marked done"),
     "step-reopened": { ok: "Marked not done." },
@@ -4195,18 +4225,13 @@ export function createApp(options: AppOptions) {
     }
     const input = await buildFormDocInput(data, ctx);
     if (isExpired(input, now())) return reply(400, expiredOffer);
-    let docId: string;
     try {
-      await sendRoom(ctx.account);
-      ({ docId } = await service.create(await stamp(input, ctx.account)));
+      return reply(200, { ok: true, ...(await sendOnce(ctx.account, input, typeof data.sendId === "string" ? data.sendId : undefined)) });
     } catch (problem) {
       if (!(problem instanceof YesdocError)) throw problem;
+      if (problem.code === "send_changed") return reply(409, { code: problem.code, error: problem.message });
       return reply(400, { error: plainOf(problem, input) });
     }
-    await fileDoc(docId, ctx.account);
-    const mailed = await mailLink(docId, 1);
-    const did = options.links ? (mailed ? "sent-mailed" : "sent-unmailed") : "sent";
-    return reply(200, { ok: true, docId, url: `/business/d/${docId}?did=${did}`, mailed });
   }
 
   /** Revises or proposes a change order on an uploaded PDF form directly from Form Studio. */
@@ -5149,8 +5174,9 @@ export function createApp(options: AppOptions) {
     return { input };
   }
 
-  /** A send to the sender's own address: everyone who signs is the sender. A test, or someone signing their own paper. */
-  const toSelf = (input: DocInput, senderEmail: string) => input.signers.length > 0 && input.signers.every((one) => normalEmail(one.email) === normalEmail(senderEmail));
+  /** A send to the sender's own address: everyone who signs is the sender. A test, or someone signing their own paper.
+   * A signer's phone can get the signing code by text, and nothing shows the number is the sender's, so that send is confirmed by email like any other. */
+  const toSelf = (input: DocInput, senderEmail: string) => input.signers.length > 0 && input.signers.every((one) => !one.phone && normalEmail(one.email) === normalEmail(senderEmail));
 
   /** Whether an open send fits the hourly limits. */
   async function openSendRoom(sends: WaitingSends, senderEmail: string): Promise<boolean> {
@@ -5432,7 +5458,8 @@ export function createApp(options: AppOptions) {
     const toName = (posted.to as { name?: unknown } | undefined)?.name;
     const signers = Array.isArray(posted.signers) && posted.signers.length ? (posted.signers as Record<string, unknown>[]) : [{ id: "s1", name: typeof toName === "string" ? toName : "You" }];
     const { cc: _copies, ...trial } = posted;
-    return postedDoc({ ...trial, from: { ...from, email }, signers: signers.map((one) => ({ ...one, email })) }, "email");
+    // A phone on the draft belongs to whoever it named. The code goes to the person trying it.
+    return postedDoc({ ...trial, from: { ...from, email }, signers: signers.map(({ phone: _phone, ...one }) => ({ ...one, email })) }, "email");
   }
 
   /** Try it on yourself: a document from any assistant, even one that can only write text, emailed to your own address to sign. */
