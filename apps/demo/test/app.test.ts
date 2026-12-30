@@ -2922,7 +2922,7 @@ test("after signing, the link says what is next in the schedule, and the busines
 
   // Each payment line remains on the agreement. The summary follows the earliest open step.
   assert.match(page, /<span class="step-standing today">Due today<\/span>/);
-  assert.match(page, /<span class="step-standing upcoming">Due 2027-05-29<\/span>/);
+  assert.match(page, /<span class="step-standing upcoming">Due May 29, 2027<\/span>/);
   assert.doesNotMatch(summary(page), /Balance/);
 
   // The business records an e-Transfer on the deposit line: part, then the rest.
@@ -2955,7 +2955,7 @@ test("after signing, the link says what is next in the schedule, and the busines
   assert.match(page, /class="due-step paid"/);
   assert.match(page, /<small class="paid-stamp">Paid<\/small>/);
   assert.match(page, /<details class="due-details">/);
-  assert.match(page, /<span class="step-standing paid">Paid 2026-12-01 by e-Transfer, recorded by Half Light Photo<\/span>/);
+  assert.match(page, /<span class="step-standing paid">Paid Dec 1, 2026 by e-Transfer, recorded by Half Light Photo<\/span>/);
   assert.match(page, /<a class="as-it-stood"[^>]*receipt\/2\.pdf">Sealed receipt/);
   assert.equal((await get(`/d/${docId}/receipt/2.pdf`)).status, 200);
 
@@ -2973,7 +2973,7 @@ test("after signing, the link says what is next in the schedule, and the busines
   assert.match(mailer.sent.at(-1)!.text, /Gallery link is in your inbox/);
   assert.match(mailer.sent.at(-1)!.text, /Next: Balance, \$2,660\.00/);
   page = await flat(`/d/${docId}`);
-  assert.match(page, /Done 2026-12-01: Gallery link is in your inbox/);
+  assert.match(page, /Done Dec 1, 2026: Gallery link is in your inbox/);
   // Only the business can.
   assert.notEqual((await post(`/business/d/${docId}/step/step.delivery/reopen`, {})).headers.get("location"), `/business/d/${docId}?did=step-reopened#due`);
 
@@ -3073,7 +3073,7 @@ test("two signers each sign the same document on the one link", async (t) => {
 
   // Jo's signing confirmation and used code stay read-only. Pat enters from the shared link.
   page = await (await get(`/d/${docId}?one=1`)).text();
-  assert.match(page, /Signed\. Thank you\. Pat Olson still signs/);
+  assert.match(page, /Signed\. Thank you\. Pat Olson still has to sign\. We’ll email you the signed PDF once everyone has/);
   assert.match(page, /<strong>Jo Olson<\/strong> signed/);
   assert.ok(page.includes(`href="/d/${docId}#sign"`));
   assert.doesNotMatch(page, /value="seller[12]"|Send me a code|id="sign-form"|Request a change/);

@@ -181,7 +181,7 @@ test("Resend gets the email as JSON with the key", async () => {
       return new Response('{"id":"1"}', { status: 200 });
     },
   });
-  await mailer.send({ ...mail, html: "<p>A line.</p>" });
+  await mailer.send({ ...mail, html: "<p>A line.</p>", tags: { rev: "2" } });
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.url, "https://api.resend.com/emails");
   assert.equal(calls[0]!.init.method, "POST");
@@ -192,6 +192,7 @@ test("Resend gets the email as JSON with the key", async () => {
     subject: "Hello",
     text: mail.text,
     html: "<p>A line.</p>",
+    tags: [{ name: "rev", value: "2" }],
   });
 });
 

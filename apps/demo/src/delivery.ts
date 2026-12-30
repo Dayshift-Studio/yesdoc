@@ -10,14 +10,17 @@ export type Delivery = {
   reminderAt?: string; // reserved before dispatch, even if the provider never confirms
   sending?: true; // reserved, with no outcome recorded yet
   returned?: boolean; // one bit per document, never a reader timeline
+  bounces?: number; // emails the provider accepted and later couldn't deliver
   asksUntold?: number[]; // requests whose email to the business was not confirmed
 };
-export type DeliveryUpdate = { returned: true } | { ask: number; told: false } | { rev: number; failed: string[]; attempted: string[]; acceptedAt?: string; mailedAt?: string };
+export type DeliveryUpdate = { returned: true } | { bounced: string; rev: number } | { ask: number; told: false } | { rev: number; failed: string[]; attempted: string[]; acceptedAt?: string; mailedAt?: string };
 
 export function updateDelivery(previous: Delivery | undefined, event: DeliveryUpdate): Delivery {
   const before = previous ?? { rev: 0, failed: [] };
   if ("returned" in event) return { ...before, returned: true };
   if ("ask" in event) return { ...before, asksUntold: [...new Set([...(before.asksUntold ?? []), event.ask])].slice(-50) };
+  if ("bounced" in event) return event.rev !== before.rev || before.failed.includes(event.bounced) ? before
+    : { ...before, failed: [...before.failed, event.bounced], bounces: (before.bounces ?? 0) + 1 };
   const result = { ...before };
   if (event.acceptedAt && (!before.acceptedAt || event.acceptedAt < before.acceptedAt)) result.acceptedAt = event.acceptedAt;
   if (event.mailedAt && (!before.mailedAt || event.mailedAt > before.mailedAt)) result.mailedAt = event.mailedAt;

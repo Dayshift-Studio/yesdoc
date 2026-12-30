@@ -259,7 +259,7 @@ test("every kind of part is drawn on the PDF", async () => {
     writeFileSync(join(dir, "v.pdf"), bytes);
     const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
     for (const words of ["Plan", "Here is the plan.", "Photography", "Total", "$450.00", "Open house in the first week?", "No", "Not chosen: Yes",
-      "When would you like to list?", "2026-12-15", "Anything I should know?", "Left blank", "I understand the fee is due on closing.", "not taken", "You may cancel within 10 days.", "Staging"])
+      "When would you like to list?", "Dec 15, 2026", "Anything I should know?", "Left blank", "I understand the fee is due on closing.", "not taken", "You may cancel within 10 days.", "Staging"])
       assert.ok(stdout.includes(words), `the PDF is missing "${words}"`);
     // No tax is set, so no tax line is drawn.
     assert.ok(!/Tax/.test(stdout));
@@ -297,7 +297,7 @@ test("a part shown only while something is picked asks nothing when it isn't, an
   try {
     writeFileSync(join(dir, "v.pdf"), await drawVersion(full.frozen, full.fingerprint));
     const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
-    for (const words of ["Which day suits the video shoot?", "2026-12-10", "Signs go up the Thursday before.", "- Walk-through video"])
+    for (const words of ["Which day suits the video shoot?", "Dec 10, 2026", "Signs go up the Thursday before.", "- Walk-through video"])
       assert.ok(stdout.includes(words), `the PDF is missing "${words}"`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -334,7 +334,7 @@ test("a schedule is worked out from the total and the answers, and printed", asy
   try {
     writeFileSync(join(dir, "v.pdf"), await drawVersion(frozen, fingerprint));
     const { stdout } = await promisify(execFile)("pdftotext", ["-layout", join(dir, "v.pdf"), "-"]);
-    for (const words of ["Payments", "Deposit", "On signing", "$337.50", "Balance", "2026-12-22", "$1,012.50", "7 days after the date you give"])
+    for (const words of ["Payments", "Deposit", "On signing", "$337.50", "Balance", "Dec 22, 2026", "$1,012.50", "7 days after the date you give"])
       assert.ok(stdout.includes(words), `the PDF is missing "${words}"`);
   } finally {
     rmSync(dir, { recursive: true, force: true });

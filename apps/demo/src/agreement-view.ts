@@ -988,7 +988,7 @@ const SCRIPT = `
     if ((view.progress || (closed && view.receipt)) && part.kind !== "ack") {
       var selected = part.kind === "choice" ? part.options.find(function (o) { return o.id === part.picked; }) : null;
       var fixed = el("div", "row");
-      fixed.append(el("span", "", part.ask), el("strong", "", selected ? selected.text : part.value == null ? "—" : part.value));
+      fixed.append(el("span", "", part.ask), el("strong", "", selected ? selected.text : part.value == null ? "—" : part.type === "date" ? inWords(part.value) : part.value));
       return fixed;
     }
     var done = part.kind === "choice" ? Boolean(part.picked) : part.value !== undefined || !part.required;

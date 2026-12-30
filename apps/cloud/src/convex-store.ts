@@ -282,7 +282,7 @@ export class ConvexStore implements Store {
   // The demo host's own lists, on the same deployment.
 
   docIndex(): DocIndex {
-    const kept = (row?: PayReminders) => row && { dueAt: row.dueAt, row: JSON.stringify(row) };
+    const kept = (row?: { dueAt: string }) => row && { dueAt: row.dueAt, row: JSON.stringify(row) };
     return {
       payReminders: {
         get: async docId => {
@@ -293,6 +293,16 @@ export class ConvexStore implements Store {
         claim: async (at, until, limit) => (await this.tell<{ docId: string; row: string }[]>("claimPayReminders", { at, until, limit }))
           .map(({ docId, row }) => ({ docId, row: JSON.parse(row) })),
         settle: (docId, claimed, next) => this.tell<boolean>("settlePayReminders", lean({ docId, claimed: JSON.stringify(claimed), next: kept(next) })),
+      },
+      unsigned: {
+        get: async docId => {
+          const row = await this.ask<string | null>("getDueRow", { kind: "unsigned", docId });
+          return row ? JSON.parse(row) : undefined;
+        },
+        set: async (docId, row) => void await this.tell("setDueRow", lean({ kind: "unsigned", docId, next: kept(row) })),
+        claim: async (at, until, limit) => (await this.tell<{ docId: string; row: string }[]>("claimDueRows", { kind: "unsigned", at, until, limit }))
+          .map(({ docId, row }) => ({ docId, row: JSON.parse(row) })),
+        settle: (docId, claimed, next) => this.tell<boolean>("settleDueRow", lean({ kind: "unsigned", docId, claimed: JSON.stringify(claimed), next: kept(next) })),
       },
       resolveHook: (owner, eventId) => this.ask<{ docId: string; ask?: number } | null>("resolveHook", { owner, eventId }),
       founderActivity: (owner, since, until) => this.ask<import("@yesdoc/demo/src/delivery.ts").FounderActivity>("founderActivity", { owner, since, until }),

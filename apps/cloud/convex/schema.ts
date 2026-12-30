@@ -69,6 +69,10 @@ export default defineSchema({
   hostPayReminders: defineTable({ docId: v.string(), dueAt: v.string(), row: v.string() })
     .index("by_doc", ["docId"])
     .index("by_due", ["dueAt"]),
+  // Anything else a daily run comes back to, by what it is for.
+  hostDueRows: defineTable({ kind: v.string(), docId: v.string(), dueAt: v.string(), row: v.string() })
+    .index("by_doc", ["kind", "docId"])
+    .index("by_due", ["kind", "dueAt"]),
   hostAccounts: defineTable({ id: v.string(), email: v.string(), createdAt: v.string(), mergedInto: v.optional(v.string()) })
     .index("by_created", ["createdAt"])
     .index("by_account", ["id"])

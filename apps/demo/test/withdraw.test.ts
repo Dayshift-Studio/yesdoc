@@ -164,3 +164,62 @@ test("the sender's assistant withdraws only on their yes, over what they reviewe
   assert.equal(fresh.isError, undefined, fresh.content[0].text);
   assert.doesNotMatch(JSON.stringify(fresh), /maya@example\.com/);
 });
+
+test("nobody is left with an email that no longer holds: revisions, changes, invoices and steps", async (t) => {
+  const { get, post, send, sign, service, mailer, sender } = await start(t);
+  const said = () => mailer.sent.splice(0).map((mail) => ({ to: mail.to, subject: mail.subject, text: mail.text.replace(/\s+/g, " ") }));
+  const where = (response: Response) => response.headers.get("location")!.replace(/^.*\?did=/, "").replace(/#.*/, "");
+  const id = await send({ ...input([maya, theo]), parts: [...input().parts!, { kind: "schedule", id: "plan", steps: [{ id: "prep", text: "Prep day", due: { date: "2027-01-05" } }] }] });
+  await service.freeze(id, 1);
+  await (await sign(id, "s1"))();
+  said();
+
+  // Maya has signed. The revision says what changed, and that her signature doesn't carry over.
+  const next = (cents: number) => JSON.stringify({ ...input([maya, theo]), parts: [{ kind: "lines", id: "work", items: [{ id: "paint", text: "Paint the kitchen", qty: 1, unitCents: cents }] }, input().parts![1], { kind: "schedule", id: "plan", steps: [{ id: "prep", text: "Prep day", due: { date: "2027-01-05" } }] }] });
+  assert.equal(where(await post(`/business/d/${id}/revise`, { json: next(150000), note: "Two coats", rev: "1" })), "revised-mailed");
+  const revised = said();
+  assert.deepEqual(revised.map((mail) => mail.to), [maya.email, theo.email]);
+  for (const mail of revised) assert.match(mail.text, /What changed.*Paint the kitchen.*\$1,500\.00/i);
+  assert.match(revised[0]!.text, /You signed the earlier version\. That signature doesn’t carry over/);
+  assert.doesNotMatch(revised[1]!.text, /You signed the earlier version/);
+  assert.match(await flat(await get(`/d/${id}`)), /Maya Chen signed the earlier version, and needs to sign this one too\..*Jan 5, 2027/);
+
+  await service.freeze(id, 2);
+  await (await sign(id, "s1"))();
+  await (await sign(id, "s2"))();
+  said();
+
+  // A change is proposed, one of them signs it, and it is taken back.
+  await service.proposeChange(id, JSON.parse(next(160000)), "A third coat");
+  await service.freeze(id, 3);
+  await (await sign(id, "s2"))();
+  said();
+  const changeHead = (await service.state(id)).head.hash;
+  assert.equal(where(await post(`/business/d/${id}/withdraw`, { changeHead })), "withdrawn-mailed");
+  const back = said();
+  assert.deepEqual(back.map((mail) => [mail.to, mail.subject]), [maya, theo].map((one) => [one.email, "Half Light withdrew the change to Kitchen repaint"]));
+  assert.match(back[0]!.text, /The agreement signed Dec 1, 2026 stays as it is, and there is nothing for you to do\./);
+  assert.doesNotMatch(back[0]!.text, /You had signed it/);
+  assert.match(back[1]!.text, /You had signed it, but it was never completed/);
+  assert.match(await flat(await get(`/business/d/${id}?did=withdrawn-mailed`, sender())), /everyone you asked to sign the change was emailed/);
+
+  // An invoice shows at the top of the client's page until it is voided, and then they hear not to pay it.
+  const head = async () => (await service.state(id)).head.hash;
+  assert.equal(where(await post(`/business/d/${id}/invoice`, { amount: "300", due: "2027-02-10", billingHead: await head() })), "invoiced-mailed");
+  const summary = async () => /class="signed-summary".*?<\/section>/.exec(await flat(await get(`/d/${id}`)))![0];
+  assert.match(await summary(), /Invoice INV-000001.*Due Feb 10, 2027.*View invoice.*\$300\.00 CAD/);
+  said();
+  assert.equal(where(await post(`/business/d/${id}/invoice/1/void`, { note: "Sent twice", billingHead: await head() })), "voided-mailed");
+  const voided = said();
+  assert.deepEqual(voided.map((mail) => [mail.to, mail.subject]), [maya, theo].map((one) => [one.email, "Half Light: Invoice INV-000001 voided"]));
+  assert.match(voided[0]!.text, /voided invoice INV-000001 for \$300\.00 CAD\. There is nothing to pay on it\..*Sent twice/);
+  assert.doesNotMatch(await summary(), /INV-000001/);
+
+  // A step marked done by mistake is corrected the same way it was announced.
+  assert.equal(where(await post(`/business/d/${id}/step/prep/done`, { reviewedHead: await head() })), "step-done");
+  assert.match(said()[0]!.subject, /Done: Prep day/);
+  assert.equal(where(await post(`/business/d/${id}/step/prep/reopen`, { reviewedHead: await head() })), "step-reopened-mailed");
+  const again = said();
+  assert.deepEqual(again.map((mail) => mail.subject), Array(2).fill("Half Light: Not done yet: Prep day"));
+  assert.match(again[0]!.text, /Half Light corrected the record: "Prep day" is not done yet/);
+});

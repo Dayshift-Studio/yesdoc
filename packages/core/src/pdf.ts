@@ -12,6 +12,12 @@ import { dayIn, rateSays, refundSays, unitWord, type Party } from "@yesdoc/schem
 import { textOn, toHex, type PdfLook } from "./brand.ts";
 import { INSTRUMENT, INSTRUMENT_SEMIBOLD, NEWSREADER_TEXT, NEWSREADER_TITLE } from "./pdf-fonts.ts";
 
+/** 2027-06-14 as the page writes it, Jun 14, 2027, wherever it stands in the words. */
+const onDay = (words: string) => words.replace(/\b\d{4}-\d\d-\d\d\b/g, (date) => {
+  const day = new Date(`${date}T00:00:00Z`);
+  return Number.isNaN(day.getTime()) ? date : day.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+});
+
 const bytesOf = (b64: string) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
 
 /** What pdf-lib's rgb() makes, made without it: a hosted build loads pdf-lib only when a PDF is drawn. */
@@ -301,7 +307,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
   pen.page.drawLine({ start: { x: MARGIN, y: pen.y }, end: { x: LETTER[0] - MARGIN, y: pen.y }, thickness: look ? 2 : 0.8, color: look ? rgb(...look.accent) : INK });
   pen.y -= 26;
   text(pen, frozen.title, { size: 24, serif: true, gap: 4, color: INK });
-  text(pen, `Prepared for ${frozen.to.name} by ${frozen.from.name}, ${frozen.date}. Version ${frozen.n}.`, { color: SOFT, gap: 2 });
+  text(pen, `Prepared for ${frozen.to.name} by ${frozen.from.name}, ${onDay(frozen.date)}. Version ${frozen.n}.`, { color: SOFT, gap: 2 });
   if (frozen.to.address) text(pen, `${frozen.to.name}, ${frozen.to.address}`, { color: SOFT });
   pen.y -= 8;
 
@@ -407,7 +413,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         answered((x) => {
           text(pen, part.ask, { size: 9, bold: true, color: SOFT, x });
           if (part.value === undefined) text(pen, "Left blank", { size: 8, color: SOFT, x });
-          else text(pen, String(part.value), { bold: true, x });
+          else text(pen, part.type === "date" ? onDay(String(part.value)) : String(part.value), { bold: true, x });
         });
         break;
       case "schedule": {
@@ -416,10 +422,10 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         for (const step of part.steps) {
           const dueRule = step.date && step.due && step.due !== step.date ? step.due : undefined;
           tableRow(pen, step.text, [
-            { text: step.date ?? step.due ?? "", width: 164, size: 9 },
+            { text: onDay(step.date ?? step.due ?? ""), width: 164, size: 9 },
             { text: step.cents === undefined ? "" : cash(step.cents), width: amount },
           ], { gap: dueRule ? 0 : 4 });
-          if (dueRule) text(pen, dueRule, { size: 8, color: SOFT, width: 230, gap: 4 });
+          if (dueRule) text(pen, onDay(dueRule), { size: 8, color: SOFT, width: 230, gap: 4 });
         }
         rule(pen, 4);
         pen.y -= 6;
@@ -429,7 +435,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         tableHead(pen, part.title ?? "Cancelling", [{ text: "Cancel by", width: 164 }, { text: "Refund", width: 86 }]);
         for (const rung of part.rungs) {
           tableRow(pen, rung.span, [
-            { text: rung.until ?? "", width: 164, size: 9 },
+            { text: onDay(rung.until ?? ""), width: 164, size: 9 },
             { text: refundSays(rung.percent), width: 86 },
           ]);
         }
@@ -442,7 +448,7 @@ export async function drawVersion(frozen: FrozenDoc, versionFingerprint: string,
         room(pen, 14);
         text(pen, part.title ?? "Term", { size: 8, bold: true, color: SOFT, gap: 4 });
         text(pen, part.term.says, { gap: 4 });
-        const days = [part.term.starts && `Starts ${part.term.starts}`, part.term.ends && `${part.term.renews ? "Renews after" : "Ends"} ${part.term.ends}`, part.term.noticeBy && `Notice by ${part.term.noticeBy}`].filter(Boolean).join("  ·  ");
+        const days = [part.term.starts && `Starts ${onDay(part.term.starts)}`, part.term.ends && `${part.term.renews ? "Renews after" : "Ends"} ${onDay(part.term.ends)}`, part.term.noticeBy && `Notice by ${onDay(part.term.noticeBy)}`].filter(Boolean).join("  ·  ");
         if (days) text(pen, days, { size: 9, color: SOFT, gap: 4 });
         pen.y -= 6;
         break;

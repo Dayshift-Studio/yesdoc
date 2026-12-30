@@ -31,6 +31,8 @@ export type Mail = {
   idempotencyKey?: string;
   /** Optional shorter Resend deadline for nonessential mail on a user request. */
   timeoutMs?: number;
+  /** Handed back by Resend with news about this email, such as a bounce. Letters, numbers, _ and - only. SMTP drops them. */
+  tags?: Record<string, string>;
   /** Files to attach, such as a sealed PDF. */
   attachments?: { filename: string; content: Uint8Array }[];
 };
@@ -185,6 +187,7 @@ export function resendMailer(options: ResendOptions): Mailer {
             subject: mail.subject,
             text: mail.text,
             ...(mail.html ? { html: mail.html } : {}),
+            ...(mail.tags ? { tags: Object.entries(mail.tags).map(([name, value]) => ({ name, value })) } : {}),
             ...(mail.attachments?.length ? { attachments: mail.attachments.map((one) => ({ filename: one.filename, content: Buffer.from(one.content).toString("base64") })) } : {}),
           }),
           signal: AbortSignal.timeout(Math.min(options.timeoutMs ?? MAIL_TIMEOUT_MS, mail.timeoutMs ?? Infinity)),

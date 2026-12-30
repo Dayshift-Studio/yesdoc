@@ -9,7 +9,7 @@ const doc: Doc = {
   signers: [{ id: "recipient", name: "Recipient", email: "recipient@example.test" }],
   parts: [{ kind: "lines", id: "work", items: [{ id: "session", text: "Session", qty: 1, unitCents: 50000 }] }],
 };
-const state = { docId: doc.id, signed: { n: 1, at: "2026-12-20T12:00:00Z" }, invoices: [], nodes: [] } as unknown as DocState;
+const state = { docId: doc.id, signed: { n: 1, at: "2026-12-20T12:00:00Z" }, invoices: [], stepPayments: [], paidCents: 0, invoicedCents: 0, nodes: [] } as unknown as DocState;
 const price: Obligation = { id: "pay", part: "schedule", text: "Final balance", cents: 50000, leftCents: 50000, status: "open" };
 
 function summary(due: Obligations, currency = "CAD") {
@@ -42,4 +42,11 @@ test("an overpayment, credit in trust or stopped schedule never reads as paid in
   for (const settled of [{ ...paid, heldCents: 50000 }, { ...paid, status: "stopped" } as const]) {
     assert.doesNotMatch(summary({ steps: [settled] }), /Paid in full|Refund due/);
   }
+});
+
+test("a repeating payment reads its dates as people write them", () => {
+  const { frozen } = freezeDoc({ ...doc, parts: [{ kind: "term", id: "term", months: 6, starts: { date: "2027-01-01" }, renews: true, renewMonths: 1, noticeDays: 30 }, { kind: "lines", id: "work", items: [{ id: "m", text: "Retainer", qty: 6, unit: "month", unitCents: 80000 }] }, { kind: "schedule", id: "plan", steps: [{ id: "monthly", text: "Monthly payment", every: "month", due: { date: "2027-01-01" } }] }] } as any, {}, 1);
+  const words = signedPage({ frozen, state, justSigned: true }).text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(words, /Jan 1, 2027, then every month/);
+  assert.doesNotMatch(words, /2027-\d\d-\d\d/);
 });
