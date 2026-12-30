@@ -4886,6 +4886,60 @@ test("the recipient inbox only asks the signer whose turn it is, through a reque
   await expect(stranger, "signed", "done");
 });
 
+test("the sender hears when one person signs, and that their own signature is the one missing", async t => {
+  const { id, as, service, mailer, lastCode, sender } = await bothAgents(t, false);
+  const { doc } = await service.doc(id);
+  const sam = { id: "client", name: "Sam Rivera", email: "sam@example.test" };
+  const office = { id: "office", name: "Pat Miller", email: "office@example.test" };
+  const other = { id: "other", name: "Jo Lee", email: "other@example.test" };
+  // Sent with no public address: the sender's account address is the only one known.
+  const send = async (signers: (typeof sam & { order?: number })[], title: string) => {
+    const fresh = docIdOf(await as("office", "/business/new", { json: JSON.stringify({ ...doc, title, from: { name: "West End Studio" }, signers }), send: "1" }));
+    await service.freeze(fresh, 1);
+    return fresh;
+  };
+  const sign = async (docId: string, who: typeof sam) => {
+    const step = await as("nobody", `/d/${docId}/code`, { n: "1", signer: who.id });
+    const challenge = /\?c=([\w-]+)#sign$/.exec(step.headers.get("location")!)![1]!;
+    const code = lastCode();
+    const before = mailer.sent.length;
+    assert.equal((await as("nobody", `/d/${docId}/sign`, { challenge, code, name: who.name, mark, agree: "1" })).status, 303);
+    return mailer.sent.slice(before).map(m => ({ to: m.to, subject: m.subject, text: m.text }));
+  };
+  const news = async (docId: string) => (await sender("inbox")).structuredContent.sentByYourPerson.find((one: any) => one.documentId === docId)?.news.map((one: any) => one.what);
+
+  const both = await send([sam, office], "Both sign");
+  const [mail, ...more] = await sign(both, sam);
+  assert.deepEqual(more, []);
+  assert.equal(mail!.to, office.email);
+  assert.equal(mail!.subject, "Sam Rivera signed. Your turn: Both sign");
+  assert.match(mail!.text, /Your signature is still needed/);
+  assert.match(mail!.text, /1 of 2 signed/);
+  assert.ok(mail!.text.includes(`/d/${both}?as=office`));
+  assert.deepEqual(await news(both), ["Sam Rivera signed. Still to sign: your person."]);
+  assert.deepEqual((await sign(both, office)).map(m => m.to).sort(), [office.email, sam.email]);
+  assert.deepEqual(await news(both), ["Everyone signed."]);
+
+  // The sender's own signature is no news to them.
+  assert.deepEqual(await sign(await send([sam, office], "Sender first"), office), []);
+  // In turn, "Your turn to sign" already says it: one email, not two.
+  const inTurn = await sign(await send([{ ...sam, order: 1 }, { ...office, order: 2 }], "In turn"), sam);
+  assert.deepEqual(inTurn.map(m => [m.to, m.subject]), [[office.email, "Your turn to sign: In turn"]]);
+  // Two clients: the sender learns who is left, with nothing to sign.
+  const [told, ...rest] = await sign(await send([sam, other], "Two clients"), sam);
+  assert.deepEqual(rest, []);
+  assert.deepEqual([told!.to, told!.subject], [office.email, "Sam Rivera signed Two clients"]);
+  assert.match(told!.text, /Still to sign: Jo Lee\./);
+  assert.doesNotMatch(told!.text, /Your signature/);
+
+  // A mail failure never undoes the signature.
+  const failing = await send([sam, office], "Mail down");
+  const working = mailer.send;
+  mailer.send = async message => { if (/Your turn/.test(message.subject)) throw Error("down"); await working(message); };
+  await sign(failing, sam);
+  assert.equal((await service.state(failing)).version?.signatures.length, 1);
+});
+
 test("an expired change leaves the signed version in force and stops offering a signature", async t => {
   const { get, service, job, id, clock } = await signedRepair(t);
   const changed = { ...job, title: "Revised work", expiresAt: new Date(clock.t + 60000).toISOString() };

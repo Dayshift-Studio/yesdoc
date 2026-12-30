@@ -1516,6 +1516,52 @@ export function createApp(options: AppOptions) {
     return replyToOf(await desk.emailOf(await speaksFor(owner)));
   }
 
+  // One of several people signed and others haven't. The sender hears it now, not only once
+  // everyone has: the signature still missing may be their own. Best effort, like the rest.
+  async function tellOneSigned(docId: string, n: number, signedBy: { id: string; email: string }, nextUp: { email: string }[]) {
+    await tellSender(docId);
+    if (!options.links) return;
+    try {
+      const frozen = await frozenOf(docId, n);
+      const sender = replyToOf(frozen.from.email) ?? await accountCopyEmail(await docs.ownerOf(docId));
+      if (!sender) return;
+      const isSender = (one: { email: string }) => normalEmail(one.email) === normalEmail(sender);
+      // They know what they signed themselves, and "Your turn to sign" already says it.
+      if (isSender(signedBy) || nextUp.some(isSender)) return;
+      const state = await service.state(docId, { fresh: true });
+      // Someone else may have finished it, or the sender revised it, meanwhile.
+      if (state.version?.n !== n || state.status === "withdrawn") return;
+      const left = stillToSign(frozen.signers, state.version);
+      const signer = frozen.signers.find((one) => one.id === signedBy.id);
+      if (!left.length || !signer) return;
+      const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+      const title = oneLine(frozen.title);
+      const name = oneLine(signer.name);
+      const what = frozen.change ? `the change to ${title}` : title;
+      const mine = readyToSign(frozen.signers, state.version).find(isSender);
+      const others = left.filter((one) => one.id !== mine?.id).map((one) => (isSender(one) ? "you" : oneLine(one.name)));
+      const waitingFor = others.length ? `Still to sign: ${inList(others)}.` : "";
+      await options.links.mailer.send({
+        to: sender,
+        idempotencyKey: hashOf(JSON.stringify(["one-signed", docId, n, signedBy.id])),
+        subject: mine ? `${name} signed. Your turn: ${title}` : `${name} signed ${what}`,
+        ...(await letter(frozen.brand, oneLine(frozen.from.name), {
+          preview: mine ? `${title} needs your signature to go ahead.` : waitingFor,
+          lead: [
+            `${name} signed ${what}.`,
+            ...(mine ? [`Your signature is still needed.${others.length ? ` Also still to sign: ${inList(others)}.` : ""}`] : [waitingFor]),
+          ],
+          card: { title, from: oneLine(frozen.from.name), signed: `${frozen.signers.length - left.length} of ${frozen.signers.length} signed` },
+          button: { label: mine ? "Review and sign" : "Open the agreement", href: mine ? `${linkOf(docId)}?as=${encodeURIComponent(mine.id)}` : linkOf(docId) },
+          note: "Everyone gets the signed PDF once the last person signs.",
+          foot: "Sent with YesDoc. Keep this link private. Anyone with it can open the agreement.",
+        })),
+      });
+    } catch {
+      log("yesdoc.delivery.one_signed_failed");
+    }
+  }
+
   const trialOrigins = {
     browser: "Made on the try page and sent to the sender's own address",
     api: "Sent from an assistant to the sender's own address",
@@ -3282,13 +3328,14 @@ export function createApp(options: AppOptions) {
     let waiting: { id: string; name: string }[] = [];
     let nextUp: { id: string; name: string; email: string }[] = [];
     let signedVersion: number;
+    let signedBy: { id: string; email: string };
     let remember: string | undefined;
     // Their email was confirmed by a code in this browser before: no new code.
     const known = body.get("remembered") === "1" ? rememberedOf(ctx.req) : undefined;
     try {
       if (body.get("remembered") === "1") {
         if (!known) return signStep(ctx, docId, { error: "Confirm your email with a code to sign.", typedName, mark: mark ? drawn : undefined, ...(hasFields ? { fields } : {}), confirmName, forget: true }, 400);
-        ({ waiting, nextUp, n: signedVersion } = await service.signConfirmed(docId, {
+        ({ waiting, nextUp, n: signedVersion, signer: signedBy } = await service.signConfirmed(docId, {
           n: Number(body.get("n")),
           signerId: body.get("signer") || undefined,
           typedName,
@@ -3313,6 +3360,7 @@ export function createApp(options: AppOptions) {
         waiting = done.waiting;
         nextUp = done.nextUp;
         signedVersion = done.n;
+        signedBy = done.signer;
         // An unchecked box is omitted from the form. Do not keep a prior
         // confirmation when the signer opts for a fresh code without memory.
         if (!options.demo && body.get("remember") === "1")
@@ -3337,6 +3385,7 @@ export function createApp(options: AppOptions) {
         log("yesdoc.delivery.next_failed");
       }
     }
+    if (waiting.length) await tellOneSigned(docId, signedVersion, signedBy, nextUp);
     const kept: Record<string, string> = remember ? { "Set-Cookie": remember } : {};
     if (waiting.length) return redirect(ctx, `/d/${docId}?one=1#sign`, kept);
     redirect(ctx, `/d/${docId}?signed=1`, kept);

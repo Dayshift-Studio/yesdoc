@@ -319,7 +319,13 @@ export function createDesk(options: DeskOptions) {
         const others = frozen?.signers.some((one) => normalEmail(one.email ?? "") !== email);
         const signed = state.signed && frozen && others
           ? [{ at: state.signed.at, what: `${frozen.signers.length === 1 ? `${frozen.signers[0]!.name} signed` : "Everyone signed"}${frozen.change ? " the change" : ""}.`, waiting: false }] : [];
+        // Some have signed and others haven't. Whether it waits on this person is in the agreements sent to them.
+        const left = state.withdrawn || state.status === "signed" && !state.change ? [] : stillToSign(doc.signers, state.version);
+        const partly = left.length ? (state.version?.signatures ?? [])
+          .filter((one) => doc.signers.some((signer) => signer.id === one.signer && normalEmail(signer.email ?? "") !== email))
+          .map((one) => ({ at: one.at, what: `${who(one.signer)} signed${state.change ? " the change" : ""}. Still to sign: ${left.map((signer) => normalEmail(signer.email ?? "") === email ? "your person" : signer.name).join(", ")}.`, waiting: false })) : [];
         const news = [
+          ...partly,
           ...(term && frozen ? termNews(term, "signer", frozen.signers[0]!.name) : []),
           ...state.asks.filter((ask) => !ask.answered).map((ask) => ({ at: ask.at, what: `${who(ask.signerId)} ${ask.signerId || ask.draft ? "asked for a change" : "asked a question"}.`, waiting: true, ask: ask.r })),
           ...signed,
@@ -438,7 +444,7 @@ export function createDesk(options: DeskOptions) {
         const latest = one.news.find((news) => news.waiting) ?? one.news[0]!;
         return {
           title: one.title, state: latest.what.replace(/\.$/, ""), at: latest.at, url: one.page,
-          tone: latest.waiting ? "needs" : /signed/.test(latest.what) ? "done" : "wait", ...(latest.waiting ? { verb: "ask" in latest ? "Reply" : "Decide" } : {}),
+          tone: latest.waiting ? "needs" : /signed/.test(latest.what) && !/Still to sign/.test(latest.what) ? "done" : "wait", ...(latest.waiting ? { verb: "ask" in latest ? "Reply" : "Decide" } : {}),
           ...openIt(one.documentId, one.title),
         };
       }),
