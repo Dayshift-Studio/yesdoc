@@ -88,4 +88,4 @@ export function comingRow(one: Coming, page: string): DeskRow {
 
 /** The same row in one line, for the assistant. */
 export const comingSays = (one: Coming) =>
-  `${dayOf(`${one.date}T00:00:00Z`)} (${daysSay(one)}): ${one.what}${one.leftCents ? `, ${money(one.leftCents, one.currency!)}` : ""}, ${one.with}, "${one.title}"`;
+  `${dayOf(`${one.date}T00:00:00Z`)} (${daysSay(one)}): ${one.what}${one.leftCents ? `, ${money(one.leftCents, one.currency!)}` : ""}, ${one.with}, “${one.title}”`;

@@ -84,6 +84,8 @@ export type ConnectorOptions = {
   answerAsk?: (docId: string, r: number, how: "reply" | "accept", note?: string, reviewedHead?: string) => Promise<{ did: "replied" | "revised" | "proposed"; mailed?: boolean }>;
   /** Emails the signers who are up next again. "too_soon": they were emailed within the last day. */
   remind?: (docId: string, rev: number, signerIds?: string[]) => Promise<{ who: string[]; recipients: string[]; mailed: boolean } | "too_soon" | "nobody" | "changed">;
+  /** Whether this account gets the weekly email, where it can. */
+  weekly?: (owner: string) => Promise<boolean | undefined>;
   /** Where people sign: "page" serves a card that can't ask for a signing code. */
   mcpSigning?: "page" | "card";
   /** Payment reminders on a signed agreement. Without `save`, what turning them on would do. */
@@ -2303,6 +2305,7 @@ export function createConnector(options: ConnectorOptions) {
           cursor = page.next;
         } while (cursor && scanned < COMING_DAYS.read);
         const all = inDateOrder(found);
+        const weekly = await options.weekly?.(owner);
         const late = all.filter(one => one.days < 0).length;
         const span = `the next ${days === 1 ? "day" : `${days} days`}`;
         const partly = [
@@ -2310,7 +2313,7 @@ export function createConnector(options: ConnectorOptions) {
           ...(unreadable ? [`${unreadable} ${unreadable === 1 ? "agreement" : "agreements"} couldn’t be read.`] : []),
         ];
         return drawn(said([all.length ? `${late ? `${late} overdue. ` : ""}In ${span}:` : `Nothing is due in ${span}.`, ...all.map(comingSays).map(line => `- ${line}`), ...partly].join("\n"),
-          { days, items: all, ...(partly.length ? { partial: partly.join(" ") } : {}) }), {
+          { days, items: all, ...(weekly !== undefined ? { weeklyEmail: { on: weekly, about: "A Monday email with what needs the person, what is due and who still has to sign. They turn it on or off on their account page.", manage: `${publicUrl}/business/account#weekly` } } : {}), ...(partly.length ? { partial: partly.join(" ") } : {}) }), {
           kind: "list", title: "Coming up",
           sub: [late ? `${late} overdue` : "", `Next ${days === 1 ? "day" : `${days} days`}`, ...partly].filter(Boolean).join(" · "),
           rows: all.map(one => comingRow(one, pageOf(one.documentId))),

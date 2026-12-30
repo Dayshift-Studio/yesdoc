@@ -1058,6 +1058,8 @@ export type AccountView = {
   done?: boolean;
   /** The install takes a fixed connector key instead of sign-in. */
   connectorKey?: boolean;
+  /** The weekly email, where there is an address to send it to. `next` when it is on. */
+  weekly?: { next?: string };
 };
 
 /** Who you are signed in as, the AIs that work for you, and signing out. */
@@ -1107,7 +1109,17 @@ export function account(o: AccountView): Html {
         : o.connectorKey
           ? html`<section class="acct-section" id="ai" aria-labelledby="ai-h"><div class="acct-section-head"><h2 id="ai-h">Your AI</h2><p>An AI holding this install's connector key can read your agreements and write new ones at <code>/mcp</code>.</p></div></section>`
           : ""
-    }`;
+    }
+    ${o.weekly ? html`<section class="acct-section" id="weekly" aria-labelledby="weekly-h">
+      <div class="acct-section-head">
+        <h2 id="weekly-h">Weekly email</h2>
+        <p>On Mondays: what needs you, what is due that week and who still has to sign. Nothing comes in a quiet week.</p>
+      </div>
+      <form method="post" action="/business/account/weekly" class="acct-weekly">
+        <button class="quiet small" name="on" value="${o.weekly.next ? "0" : "1"}">Turn ${o.weekly.next ? "off" : "on"}</button>
+        ${o.weekly.next ? html`<span class="hint">On. The next one is ${dayOf(o.weekly.next)}.</span>` : ""}
+      </form>
+    </section>` : ""}`;
 }
 
 /** A document as its sender wrote it, to read before sending: what the

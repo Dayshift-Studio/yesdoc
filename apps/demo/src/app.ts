@@ -124,6 +124,8 @@ import { currentReminders, reminderAudience, sameReminderTargets, signingAudienc
 import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
 import { fromResend, lostInvite, signerTag, signingTags } from "./bounces.ts";
 import { lookAgain, termDay, TERM_LEAD_DAYS } from "./term-dates.ts";
+import { COMING_DAYS } from "./coming-up.ts";
+import { addToWeek, emptyWeek, nextMonday, weeklyLetter } from "./weekly.ts";
 import { afterFollowUp, waitFor } from "./unsigned.ts";
 import { allPaid, nextPayRun, owedNow, payRound, payTiming, PAY_WHEN, type PayReminders } from "./pay-reminders.ts";
 import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSaid, sameReminder } from "./reminders.ts";
@@ -2922,6 +2924,45 @@ export function createApp(options: AppOptions) {
     log("yesdoc.term_dates.more_due");
   }
 
+  /** The weekly email, to each sender who turned it on. */
+  async function runWeekly() {
+    const started = Date.now(), at = now(), tomorrow = dueAfter(at, 1);
+    while (Date.now() - started < 10_000) {
+      const due = await docs.weekly.claim(at.toISOString(), tomorrow, 2);
+      if (!due.length) return;
+      await Promise.all(due.map(async ({ docId: account, row }) => {
+        try {
+          const week = emptyWeek(), to = await accountCopyEmail(account);
+          let cursor: string | undefined, read = 0, unread = 0;
+          if (to) do {
+            const page = await docs.page({ limit: 50, owner: account, cursor });
+            await inTurns(page.rows, async (entry) => {
+              try {
+                const one = await service.doc(entry.docId);
+                addToWeek(week, one, await service.signedTerms(one.state), { now: at, timeZone: service.timeZone, mine: normalEmail(to), dates: views.datesOut,
+                  undelivered: failedInvites(one.doc, one.state, entry.delivery).map((signer) => signer.name) });
+              } catch { unread++; }
+            });
+            read += page.rows.length;
+            cursor = page.cursor;
+          } while (cursor && read < COMING_DAYS.read);
+          // Settled before the mail goes: a run cut short may lose this week's email, but never sends it twice.
+          if (!await docs.weekly.settle(account, row, { dueAt: nextMonday(at) }) || !to) return;
+          const partly = [...(cursor ? [`This covers your newest ${read} agreements.`] : []), ...(unread ? [`${unread} ${unread === 1 ? "agreement" : "agreements"} couldn’t be read.`] : [])].join(" ");
+          const mail = weeklyLetter(week, { all: `${publicUrl}/business`, stop: `${publicUrl}/business/account#weekly` }, partly || undefined);
+          if (!mail) return;
+          await options.links!.mailer.send({
+            to, subject: mail.subject, idempotencyKey: hashOf(JSON.stringify(["weekly", account, at.toISOString().slice(0, 10)])),
+            ...(await letter(undefined, "YesDoc", mail.letter)),
+          });
+        } catch {
+          log("yesdoc.weekly.failed");
+        }
+      }));
+    }
+    log("yesdoc.weekly.more_due");
+  }
+
   /** The sender hears once that an agreement is still unsigned, and once if it expires that way. */
   async function runUnsigned() {
     const started = Date.now(), at = now(), tomorrow = dueAfter(at, 1);
@@ -3761,6 +3802,7 @@ export function createApp(options: AppOptions) {
         mcpUrl: oauth?.resource,
         grants: oauth ? await oauth.grants(ctx.account!) : [],
         done: ctx.url.searchParams.get("did") === "disconnected",
+        ...(await accountCopyEmail(ctx.account) && !options.demo ? { weekly: { next: (await docs.weekly.get(ctx.account!))?.dueAt } } : {}),
         connectorKey: !oauth && Boolean(options.connectorKey),
       }),
     });
@@ -4643,6 +4685,7 @@ export function createApp(options: AppOptions) {
     brand: brandFromAgent,
     answerAsk,
     remind: options.links ? remindSigners : undefined,
+    weekly: options.links && !options.demo ? async (owner) => await accountCopyEmail(owner) ? Boolean(await docs.weekly.get(owner)) : undefined : undefined,
     setReminders: options.links ? setReminders : undefined,
     setPayReminders: options.links ? setPayReminders : undefined,
     mcpSigning: options.mcpSigning,
@@ -5961,7 +6004,7 @@ export function createApp(options: AppOptions) {
       if (path === "/agents.md") return send(ctx, 200, "text/markdown; charset=utf-8", agentsMd(facts()), PUBLIC);
       if (path === "/scheduled/reminders") {
         if (options.scheduleKey && !same(String(ctx.req.headers.authorization ?? ""), `Bearer ${options.scheduleKey}`)) throw new HttpError(401, "This address is for the scheduler.");
-        if (options.links && !options.demo) await Promise.all([runReminders(), runPayReminders(), runUnsigned(), runTermDates()]);
+        if (options.links && !options.demo) await Promise.all([runReminders(), runPayReminders(), runUnsigned(), runTermDates(), runWeekly()]);
         return send(ctx, 200, "application/json; charset=utf-8", "{}");
       }
       if (path === "/robots.txt") return send(ctx, 200, "text/plain; charset=utf-8", robotsTxt(publicUrl), PUBLIC);
@@ -6309,6 +6352,12 @@ export function createApp(options: AppOptions) {
         if (url.searchParams.has("parts")) return partsPage(ctx, 200, asJson(sampleDoc(today())));
         if (url.searchParams.has("form")) return draftPage(ctx, 200, url.searchParams.has("sample") ? sampleFields(today()) : await startFields(ctx.account!));
         return redirect(ctx, "/business/build");
+      }
+      if (path === "/business/account/weekly" && method === "POST") {
+        const on = (await form(ctx)).get("on") === "1";
+        if (options.demo || !await accountCopyEmail(ctx.account)) throw new HttpError(400, "The weekly email needs an account with an email address.");
+        await docs.weekly.set(ctx.account!, on ? { dueAt: nextMonday(now()) } : undefined);
+        return redirect(ctx, "/business/account#weekly");
       }
       if ((m = at("/business/assistants/([A-Za-z0-9_-]{8,40})/disconnect")) && method === "POST" && oauth) {
         await form(ctx);

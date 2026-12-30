@@ -342,6 +342,8 @@ body.biz .search-bar button, .tabs a { min-height: 2.65rem; }
 .acct-section-head h2 { font-size: 1.2rem; margin: 0 0 .35rem; }
 .acct-section-head p { margin: 0; color: var(--soft); font-size: .95rem; max-width: 40rem; }
 .acct-section > :is(.notice, p) { margin: 0; }
+.acct-weekly { display: flex; align-items: center; gap: .8rem; margin: 0; }
+.acct-weekly .hint { margin: 0; }
 .connect-address, .link-box { display: flex; align-items: center; gap: .5rem; min-width: 0; padding: .35rem .35rem .35rem 1rem; background: var(--hover); border: 1px solid var(--line); border-radius: 999px; }
 .acct-section .connect-address { background: #fff; border-radius: 12px; }
 .connect-address code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: .85rem; }

@@ -38,7 +38,7 @@ test("what is overdue comes first, what is paid is left out, and nothing past th
     ["step", "Send the yearly plan", "2026-12-20", 10, undefined],
     ["payment", "January care", "2027-01-01", 22, 50000],
   ]);
-  assert.equal(comingSays(all[0]!), 'Dec 1, 2026 (9 days overdue): December care, $500.00, Jamie Ellis, "Website care"');
+  assert.equal(comingSays(all[0]!), 'Dec 1, 2026 (9 days overdue): December care, $500.00, Jamie Ellis, “Website care”');
   const row = comingRow(all[0]!, "https://yesdoc.app/business/d/care");
   assert.deepEqual([row.tone, row.day, row.amount, row.state], ["needs", "2026-12-01", "$500.00", "9 days overdue · Jamie Ellis · Website care"]);
 });
