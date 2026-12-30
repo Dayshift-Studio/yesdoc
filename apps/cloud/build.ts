@@ -72,7 +72,8 @@ const baseSec = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-re
 
 // The bundle is CommonJS, whatever a package.json further up says.
 await writeFile(new URL("package.json", fn), JSON.stringify({ type: "commonjs" }));
-await writeFile(new URL(".vc-config.json", fn), JSON.stringify({ runtime: "nodejs22.x", handler: "index.js", launcherType: "Nodejs", shouldAddHelpers: false, maxDuration: 30 }, null, 2));
+// Long enough for a summary: two model calls of up to a minute each (READ_TIMEOUT_MS), and the reads around them.
+await writeFile(new URL(".vc-config.json", fn), JSON.stringify({ runtime: "nodejs22.x", handler: "index.js", launcherType: "Nodejs", shouldAddHelpers: false, maxDuration: 150 }, null, 2));
 await writeFile(
   new URL("config.json", out),
   JSON.stringify(
