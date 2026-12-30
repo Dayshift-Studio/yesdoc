@@ -518,6 +518,36 @@ test("work said piece by piece becomes a line for each, and a stated tax rate is
   }
 });
 
+test("the job's name before its priced pieces heads the list, and work still to price is never read as a name", async () => {
+  const priced = async (words: string) => {
+    const { moves } = movesFrom(await createSketcher().read(words), { parts: [] } as unknown as DraftInput);
+    const got = applyMoves({ parts: [] } as unknown as DraftInput, moves);
+    assert.ok("draft" in got);
+    const part = (got.draft.parts as any[]).find((one) => one.id === "price");
+    return { draft: got.draft, title: part.title, lines: part.items.map((one: any) => [one.text, one.unitCents]) };
+  };
+  const pieces = [["Walls", 320000], ["Trim", 90000]];
+  for (const [words, title] of [
+    ["Kitchen repaint, walls $3,200, trim $900, 30% deposit", "Kitchen repaint"],
+    ["A kitchen repaint: walls $3,200, trim $900", "Kitchen repaint"],
+    ["Quote for a kitchen repaint, walls $3,200 and trim $900", "Kitchen repaint"],
+    ["Kitchen: walls $3,200, trim $900", "Kitchen"],
+    ["Price: walls $3,200, trim $900", "Price"],
+    ["walls $3,200, trim $900", "Price"],
+  ] as const) {
+    const { draft, title: got, lines } = await priced(words);
+    assert.deepEqual([got, lines], [title, pieces], words);
+    assert.deepEqual(notYetIn(words, draft), [], words);
+  }
+  // These could be work with no price yet, or not work at all, so no total is made without them.
+  for (const words of ["Deck, stairs $900, railing $400", "Wedding photography, album $900, prints $200", "No kitchen repaint, walls $3,200, trim $900",
+    "Kitchen repaint, ceiling, walls $3,200, trim $900", "Walls $3,200, kitchen repaint, trim $900"]) {
+    const { draft, lines } = await priced(words);
+    assert.deepEqual(lines, [["The work", 0]], words);
+    assert.ok(notYetIn(words, draft).length, words);
+  }
+});
+
 test("restricted, included, multiple and malformed tax rates never become whole-quote charges", async () => {
   const cases = [
     "no 5% GST", "do not add 5% GST", "don't charge 5% GST", "without 5% GST",

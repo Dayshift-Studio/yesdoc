@@ -1841,6 +1841,8 @@ export function createConnector(options: ConnectorOptions) {
         const heard = { added: keys, unsure, read: sketch.read ? "decision model" : "rules", ...(sketch.exact ? { keptOpen: sketch.exact } : {}), ...(sketch.conflicts ? { conflicts: sketch.conflicts } : {}), ...(sketch.corrected ? { corrected: sketch.corrected } : {}), ...(notInIt.length ? { notInIt } : {}) };
         const notInItTold = notInIt.length ? ` Not in the draft yet, from those terms: ${notInIt.map((one) => `"${one}"`).join(", ")}. Add each with edit_draft (a text part holds any wording), or ask them.` : "";
         const notInItSay = notInIt.length ? ` Not in it yet: ${notInIt.join("; ")}.` : "";
+        const heading = keys.includes("price") && typeof sketch.values.heading === "string" ? sketch.values.heading : undefined;
+        const headed = heading ? ` "${heading}" heads the price list, with no price of its own.` : "";
         const taxSay = taxCheck ? ` ${taxCheck}` : off ? ` No ${off} added.` : taxSaid ? ` That's before ${taxSaid}, which isn't set yet.` : "";
         // A cutoff the parts can't hold exactly is never rounded: it is left open, and both the agent and the read-back say so.
         const exactly = sketch.exact
@@ -1871,7 +1873,7 @@ export function createConnector(options: ConnectorOptions) {
         const at = { date: today() };
         const built = sayBuilt(draftShape(draft.input, at).doc, draftShape(next.input, at).doc, [], Boolean(draft.revises));
         const say = ((built ?? "") + taxSay + billingSay + exactSay + clashSay + notInItSay).trim();
-        const done = await draftSaid(next, `Added from their words: ${keys.join(", ")}. Fill open slots with edit_draft using the ids in \`document\`.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
+        const done = await draftSaid(next, `Added from those terms: ${keys.join(", ")}.${headed} Fill open slots with edit_draft using the ids in \`document\`.${exactly}${clash}${notInItTold}${say ? ` If you are talking out loud, say this as written: ${say}` : ""}`, true);
         return { ...done, structuredContent: { ...done.structuredContent, say, heard } };
       }
       case "card_form_status":
