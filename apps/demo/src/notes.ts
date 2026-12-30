@@ -423,12 +423,12 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       },
       writeOutAChange: {
         how: "Call write_out_change on this connection to draft a change for the person to review.",
-        give: "text: your person's ask in their words, to the sender. wanted: omit for price inquiries and questions. For an exact edit use `agreement.document` below, changed the way your person wants it (anything left out, such as from, to and signers, stays as it is). about: optional id from `anchors`.",
+        give: "text: the ask, in brief, to the sender. wanted: omit for price inquiries and questions. For an exact edit use `agreement.document` below, changed the way your person wants it (anything left out, such as from, to and signers, stays as it is). about: optional id from `anchors`.",
         then: "Let the reader approve the draft on the card. Without a card explain who can read it, show the exact text and changes and wait for explicit approval before calling ask_sender. They can use Request a change on the page for a private request.",
       },
       askTheSender: {
         how: "Anyone with the agreement link can read the question and reply. Explain this and show the exact text before asking permission. Only call ask_sender on this connection after your person approves. For a private request, use Request a change on the agreement.",
-        give: "text: the ask or question, in your person's words, to the sender. change: optional, from write_out_change, when they want the agreement itself changed. about: optional id from `anchors`.",
+        give: "text: the ask or question, as your person approved it, to the sender. change: optional, from write_out_change, when they want the agreement itself changed. about: optional id from `anchors`.",
       },
       anchors: anchorsOf(doc).map(({ id, kind, label, asks }) => ({ id, kind, says: label, ...(asks ? { readerAnswersHere: true } : {}) })),
     };
@@ -707,7 +707,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       return { problems: [{ at: "requestId", problem: "Use a unique ID with up to 128 letters, digits, underscores or hyphens." }] };
     const text = typeof body.text === "string" ? body.text.trim() : "";
     if (/\/d\/[^\s/]+\/notes\//i.test(text)) return { problems: [{ at: "text", problem: "Remove the private notes link before sharing." }] };
-    if (!text || text.length > 2000) return { problems: [{ at: "text", problem: "Give the ask in your person's words, to the sender, up to 2,000 characters." }] };
+    if (!text || text.length > 2000) return { problems: [{ at: "text", problem: "Give the ask to the sender, up to 2,000 characters." }] };
     const about = typeof body.about === "string" && body.about ? body.about : undefined;
     if (about && !anchorsOf(doc).some((anchor) => anchor.id === about)) return { problems: [{ at: "about", problem: `There is no part or line "${about}". Use an id from \`anchors\`, or leave it out.` }] };
     let change = typeof body.change === "string" && body.change.trim() ? body.change.trim() : undefined;
@@ -741,7 +741,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   async function writeOut(docId: string, body: Record<string, unknown>): Promise<{ problems: Problem[] } | { fits: true; link: string; answers: Answers; outside: string[] } | { fits: false; link: string; change: string; partly?: string; outside: string[] }> {
     const { doc, state } = await service.doc(docId);
     const text = typeof body.text === "string" ? body.text.trim() : "";
-    if (!text || text.length > 2000) return { problems: [{ at: "text", problem: "Give your person's ask in their words, up to 2,000 characters." }] };
+    if (!text || text.length > 2000) return { problems: [{ at: "text", problem: "Give the ask to the sender, up to 2,000 characters." }] };
     const about = typeof body.about === "string" && body.about ? body.about : undefined;
     if (about && !anchorsOf(doc).some((anchor) => anchor.id === about)) return { problems: [{ at: "about", problem: `There is no part or line "${about}". Use an id from \`anchors\`, or leave it out.` }] };
     const want = wantedOf(doc, body.wanted);
@@ -907,7 +907,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         type: "object",
         properties: {
           link: LINK,
-          text: { type: "string", maxLength: 2000, description: "The ask, in the reader's words, addressed to the sender. They can edit it before sending." },
+          text: { type: "string", maxLength: 2000, description: "A short message to the sender: the question, or the change wanted. Only what the sender needs. The reader can edit it before sending." },
           about: { type: "string", description: "Optional: the id of the part or line it is mostly about, from `anchors`." },
           wanted: { type: "object", description: "The whole agreement as the reader wants it: its `agreement.document` with the change made. Anything left out, such as from, to and signers, stays as it is." },
         },
@@ -927,7 +927,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
           link: LINK,
           baseRevision: { type: "integer", minimum: 1, description: "The revision reviewed on the request card." },
           requestId: { type: "string", maxLength: 128, description: "A unique ID (UUID) for this approved ask. A retry with the same ID sends nothing twice." },
-          text: { type: "string", maxLength: 2000, description: "The ask or questions, in the reader's words, addressed to the sender." },
+          text: { type: "string", maxLength: 2000, description: "The message to the sender that the reader approved: the question, or the change wanted. Only what the sender needs." },
           change: { type: "string", description: "Optional: the `change` returned when it was written out, so the sender sees exactly what would change and can make it with one press." },
           about: { type: "string", description: "Optional: the id of the part or line it is mostly about, from `anchors`." },
         },

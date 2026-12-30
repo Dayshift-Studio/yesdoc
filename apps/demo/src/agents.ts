@@ -300,7 +300,7 @@ ${sendApproval}
 - When a client requests a change, \`list_documents\` counts pending requests and \`get_document\` shows them. With \`answer_ask\`, read the proposed reply or change to the business and wait for approval before submitting. A reply alone does not change the agreement.
 - To take back an agreement before everyone has signed, such as one sent to the wrong person, use \`withdraw_document\`. Call \`get_document\` first, read back the title, the signers and anyone in \`withdrawal.signedBy\`, and wait for an explicit yes. Pass \`withdrawal.reviewedHead\`. The link stops showing the terms, the invited signers are emailed and it can't be undone. To change terms, use a revision.
 - To reuse a familiar structure, check \`list_usuals\` and pass the description in \`usual\` to \`start_draft\`. Verify the new client's details and terms.
-- For voice sessions where \`show_on_screen\` is available, the person can open ${publicUrl}/show and share the screen pairing code. Never ask for sign-in or signing codes. If \`add_from_words\` is available, pass the person's words verbatim. Read the returned \`say\` aloud.
+- For voice sessions where \`show_on_screen\` is available, the person can open ${publicUrl}/show and share the screen pairing code. Never ask for sign-in or signing codes. If \`add_from_words\` is available, pass it the terms they settle, in brief, with their figures and limits unchanged. Send only what belongs in the agreement, never their messages. Read the returned \`say\` aloud.
 
 ${selfSign(publicUrl)}
 `
@@ -377,7 +377,7 @@ A voice agent that takes remote MCP servers can use this connector as it is. For
 
 ### When your person wants something different
 
-For a question or price inquiry use the link and exact message only. For an exact edit call \`write_out_change\` with the link, the reader’s request in their words (\`text\`), and \`wanted\` containing \`agreement.document\` with the change made. You can omit \`from\`, \`to\`, \`signers\` and \`currency\`. These stay as they are.
+For a question or price inquiry use the link and exact message only. For an exact edit call \`write_out_change\` with the link, a short message to the sender (\`text\`), and \`wanted\` containing \`agreement.document\` with the change made. You can omit \`from\`, \`to\`, \`signers\` and \`currency\`. These stay as they are.
 
 - If the change only makes choices the sender already allows (an optional line on or off, one line of a group, a quantity in range, an answer to a question), you get a link that opens the agreement with those choices made. There is nothing to ask.
 - Otherwise you get what would change and a \`change\`. Tell your person in a few words what the ask says.

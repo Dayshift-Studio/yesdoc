@@ -2221,6 +2221,8 @@ function meetsDirectoryRules(tools: any[]) {
     assert.equal(tool.annotations?.title, tool.title, `${tool.name} repeats its title in its annotations`);
     for (const [at, text] of [[tool.name, tool.description] as [string, string], ...words(tool.inputSchema, tool.name)]) {
       if (told.test(text)) coaching.push(`${at}: ${told.exec(text)![0]}`);
+      // Nor may a field ask for the person's messages: a tool takes only what its job needs.
+      if (/\b(verbatim|word for word|(exact|own|recent) words|(their|person's|reader's) words|as (they|the person) said)\b/i.test(text)) coaching.push(`${at} asks for someone's words`);
       for (const other of names) if (new RegExp(`\\b${other}\\b`).test(text)) coaching.push(`${at} names ${other}`);
     }
     assert.ok(tool.name.length <= 64, tool.name);
@@ -3975,18 +3977,23 @@ test("the screen listens to the call and sketches what's still to come; the agen
   assert.match(first.title, /Photography/);
 
   // The agent passes the same words on: the parts it's sure of go on the draft, worked out by code.
-  const added = await tool("add_from_words", { draftId, said: words });
+  const added = await tool("add_from_words", { draftId, terms: words });
   assert.equal(added.isError, undefined, added.content[0].text);
   assert.ok(added.structuredContent.heard.added.includes("price"));
   assert.match(added.structuredContent.say, /^Started Wedding photography for Sarah, with /, "the agent's own title stays");
+  // It takes a short note of the terms: a whole conversation, or the field that once held one, is refused.
+  assert.match((await tool("add_from_words", { draftId, said: words })).content[0].text, /Put the terms to add in `terms`/);
+  const long = await tool("add_from_words", { draftId, terms: "Cake for forty, $200. ".repeat(30) });
+  assert.equal(long.isError, true);
+  assert.match(long.content[0].text, /Nothing added\. Keep `terms` to 500 characters/);
   // Said again, nothing new is added.
-  const again = await tool("add_from_words", { draftId, said: words });
+  const again = await tool("add_from_words", { draftId, terms: words });
   assert.deepEqual(again.structuredContent.heard.added, []);
   assert.match(again.content[0].text, /Nothing new to add/);
 
   // A cutoff said in hours is never rounded to days: the terms stay open, and the agent and the read-back say so.
   const hours = (await tool("start_draft", { fields: { title: "Deck repair", from: { name: "Oak & Iron" }, to: { name: "Pat" }, currency: "CAD" } })).structuredContent.draftId;
-  const cut = await tool("add_from_words", { draftId: hours, said: "Deck repair, $3,000. Full refund if they cancel at least 36 hours before." });
+  const cut = await tool("add_from_words", { draftId: hours, terms: "Deck repair, $3,000. Full refund if they cancel at least 36 hours before." });
   assert.equal(cut.isError, undefined, cut.content[0].text);
   assert.deepEqual(cut.structuredContent.heard.keptOpen, ["36 hours"]);
   assert.match(cut.content[0].text, /"36 hours".*can't hold exactly.*exact words/);
@@ -4013,7 +4020,7 @@ test("a tax question survives a chat refresh and unrelated edits until the sende
   const fields = { title: "Painting", currency: "CAD", from: { name: "Studio" }, to: { name: "Client" },
     signers: [{ id: "recipient", name: "Client", email: "client@example.test" }] };
   const { draftId } = (await tool("start_draft", { fields })).structuredContent;
-  const add = (said: string) => tool("add_from_words", { draftId, said });
+  const add = (said: string) => tool("add_from_words", { draftId, terms: said });
   const edit = (changes: unknown) => tool("edit_draft", { draftId, moves: [{ op: "set_doc", fields: changes }] });
   const first = await add("Labour $1,000, paint $200, 5% GST on labour only");
   assert.equal(first.structuredContent.totalCents, 120000);
@@ -4062,7 +4069,7 @@ test("add_from_words reports uncertain tax beside the actual total, even when a 
   };
   const build = async (said: string) => {
     const { draftId } = await tool("start_draft", { fields: { title: "Painting", from: { name: "Studio" }, to: { name: "Client" }, currency: "CAD" } });
-    return tool("add_from_words", { draftId, said });
+    return tool("add_from_words", { draftId, terms: said });
   };
   const restricted = await build("Labour $1,000, paint $200, 5% GST on labour only");
   assert.equal(restricted.totalCents, 120000);
@@ -4080,7 +4087,7 @@ test("add_from_words reports uncertain tax beside the actual total, even when a 
   const plain = await build("Labour $1,000, paint $200, 5% GST");
   assert.equal(plain.totalCents, 126000);
   assert.equal(plain.heard.unsure.some((q: any) => q.part === "tax"), false);
-  const kept = await tool("add_from_words", { draftId: plain.draftId, said: "Remove GST." });
+  const kept = await tool("add_from_words", { draftId: plain.draftId, terms: "Remove GST." });
   assert.equal(kept.totalCents, 126000, "this tool cannot silently rewrite an existing draft");
   assert.match(kept.say, /tax is unchanged.*remove GST/);
   assert.equal(mailer.sent.length, 0);
@@ -4095,7 +4102,7 @@ test("add_from_words keeps a self-corrected deposit and warns when refund terms 
   };
 
   const half = (await tool("start_draft", { fields: { title: "Wedding photography", from: { name: "Half Light" }, to: { name: "Sarah" }, currency: "USD" } })).structuredContent.draftId;
-  const corrected = await tool("add_from_words", { draftId: half, said: "Wedding photos, $4,000, 30% down, no wait, half down" });
+  const corrected = await tool("add_from_words", { draftId: half, terms: "Wedding photos, $4,000, 30% down, no wait, half down" });
   assert.equal(corrected.isError, undefined, corrected.content[0].text);
   const halfDraft = JSON.stringify((await tool("read_draft", { draftId: half })).structuredContent.document);
   assert.match(halfDraft, /"percent":5000/);
@@ -4105,13 +4112,13 @@ test("add_from_words keeps a self-corrected deposit and warns when refund terms 
 
   const both = (await tool("start_draft", { fields: { title: "Wedding", from: { name: "Half Light" }, to: { name: "Sarah" }, currency: "USD" } })).structuredContent.draftId;
   // Two prices and no word of which is which: neither becomes the total on a guess, and both are said back.
-  const two = await tool("add_from_words", { draftId: both, said: "Wedding photography, $4,000. They actually want two albums at $250 each." });
+  const two = await tool("add_from_words", { draftId: both, terms: "Wedding photography, $4,000. They actually want two albums at $250 each." });
   assert.equal(two.structuredContent.heard.corrected, undefined);
   assert.deepEqual(two.structuredContent.heard.notInIt, ["Wedding photography, $4,000", "They actually want two albums at $250 each"]);
   assert.doesNotMatch(JSON.stringify((await tool("read_draft", { draftId: both })).structuredContent.document), /"unitCents":25000/);
 
   const clashId = (await tool("start_draft", { fields: { title: "Deck repair", from: { name: "Oak & Iron" }, to: { name: "Pat" }, currency: "CAD" } })).structuredContent.draftId;
-  const clash = await tool("add_from_words", { draftId: clashId, said: "Deck repair, $3,000. Full refund if they cancel at least 14 days before. No refunds." });
+  const clash = await tool("add_from_words", { draftId: clashId, terms: "Deck repair, $3,000. Full refund if they cancel at least 14 days before. No refunds." });
   assert.equal(clash.isError, undefined, clash.content[0].text);
   assert.ok(clash.structuredContent.heard.conflicts?.some((one: string) => /refunds/.test(one) && /no refunds/i.test(one)), JSON.stringify(clash.structuredContent.heard));
   assert.match(clash.content[0].text, /conflicting things.*refunds.*left open/i);
@@ -6188,7 +6195,7 @@ test("the connector keeps a six-month retainer and both extras on a fresh draft 
   const { draftId } = await tool("start_draft", { fields: { title: "Retainer", currency: "CAD" } });
   const said = "Six-month social media retainer, $850/month, optional $300 shoot, extra posts at $60 each. Automatically renews with 30 days’ notice.";
   for (let i = 0; i < 2; i++) {
-    await tool("add_from_words", { draftId, said });
+    await tool("add_from_words", { draftId, terms: said });
     const parts = (await tool("read_draft", { draftId })).document.parts;
     const items = parts.flatMap((part: any) => part.items ?? []);
     assert.deepEqual(items.map((item: any) => item.qty * item.unitCents), [510000, 30000, 6000]);
@@ -6200,7 +6207,7 @@ test("the connector keeps a six-month retainer and both extras on a fresh draft 
 
   const other = await tool("start_draft", { fields: { title: "Bookkeeping" } });
   for (let i = 0; i < 2; i++) {
-    const response = await tool("add_from_words", { draftId: other.draftId, said: "Six-month retainer at $850/month, billed quarterly." });
+    const response = await tool("add_from_words", { draftId: other.draftId, terms: "Six-month retainer at $850/month, billed quarterly." });
     assert.ok(!response.heard.added.includes("pay"));
     assert.ok(response.heard.unsure.some((s: any) => s.part === "pay" && /Confirm the payment dates/.test(s.says)));
     assert.match(response.say, /Confirm the payment dates/);
