@@ -935,8 +935,8 @@ export class SigningService {
 
   /** The business says a step of the signed schedule is done. Payment steps
    * are not marked: recording the payment settles them. */
-  async markStep(docId: string, stepId: string, note?: string): Promise<void> {
-    const state = await this.state(docId);
+  async markStep(docId: string, stepId: string, note?: string, expectedHead?: string): Promise<void> {
+    const { state } = await this.billingSnapshot(docId, expectedHead);
     const due = await this.scheduleFor(state);
     const step = due?.steps.find((one) => one.id === stepId);
     if (step && step.part === due?.term?.id) throw new YesdocError("term_step", "Review the term to give notice or request a change.");
@@ -948,8 +948,8 @@ export class SigningService {
   }
 
   /** The business takes back that a step was done. */
-  async reopenStep(docId: string, stepId: string): Promise<void> {
-    const state = await this.state(docId);
+  async reopenStep(docId: string, stepId: string, expectedHead?: string): Promise<void> {
+    const { state } = await this.billingSnapshot(docId, expectedHead);
     if (!state.done[stepId]) throw new YesdocError("not_found", `Step "${stepId}" is not marked done.`);
     await this.append(state, "step.reopened", { step: stepId });
   }
@@ -1254,6 +1254,9 @@ export class SigningService {
     const cap = CODES_PER_VERSION * frozen.signers.length;
     if (state.codes >= cap)
       throw new YesdocError("too_many_codes", `${cap} codes were already sent for this version. Ask the business to send it again.`);
+    // One signer asking over and over must not use up the others' codes.
+    if (Object.values(state.codeFor).filter((id) => id === signer.id).length >= CODES_PER_VERSION)
+      throw new YesdocError("too_many_codes", `${CODES_PER_VERSION} codes were already sent to ${signer.name} for this version. Ask the business to send it again.`);
     const challengeId = newChallengeId();
     const code = newCode();
     const expiresAt = new Date(now.getTime() + CODE_TTL_MS);

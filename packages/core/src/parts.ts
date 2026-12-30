@@ -136,6 +136,13 @@ export type ShownDoc = Omit<FrozenDoc, "parts"> & { parts: (ShownPart & { hidden
 
 const first = (problems: Problem[]) => `${problems[0]!.at}: ${problems[0]!.problem}`;
 
+/** The answers without fields whose question is hidden now. They are not in
+ * what is signed, so a date left in one must not set a due date or a term. */
+export function visibleAnswers(answers: Answers, away: ReadonlySet<string>): Answers {
+  if (!away.size || !answers.field) return answers;
+  return { ...answers, field: Object.fromEntries(Object.entries(answers.field).filter(([id]) => !away.has(id))) };
+}
+
 /** Writes the answers into the parts and works out the totals. The answers
  * must already have passed `checkAnswers`. */
 function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPayment[]): ShownDoc {
@@ -150,6 +157,7 @@ function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPa
   const totalCents = subtotalCents + taxCents;
 
   const away = hidden(doc, answers);
+  const visible = visibleAnswers(answers, away);
   const parts = doc.parts.map((part): ShownPart & { hidden?: true } => {
     const drawn = draw(part);
     return away.has(part.id) ? { ...drawn, hidden: true } : drawn;
@@ -186,11 +194,11 @@ function settle(doc: Doc, answers: Answers, n: number, payments: readonly StepPa
       case "acknowledge":
         return { kind: "acknowledge", id: part.id, text: part.text, ticked: answers.ack?.[part.id] === true };
       case "schedule":
-        return { kind: "schedule", id: part.id, ...(part.title ? { title: part.title } : {}), steps: paymentSchedule(part, doc, totalCents, answers, payments) };
+        return { kind: "schedule", id: part.id, ...(part.title ? { title: part.title } : {}), steps: paymentSchedule(part, doc, totalCents, visible, payments) };
       case "ladder":
-        return { kind: "ladder", id: part.id, ...(part.title ? { title: part.title } : {}), rungs: settleLadder(part, doc, answers) };
+        return { kind: "ladder", id: part.id, ...(part.title ? { title: part.title } : {}), rungs: settleLadder(part, doc, visible) };
       case "term":
-        return { kind: "term", id: part.id, ...(part.title ? { title: part.title } : {}), term: settleTerm(part, doc, answers) };
+        return { kind: "term", id: part.id, ...(part.title ? { title: part.title } : {}), term: settleTerm(part, doc, visible) };
     }
   }
 

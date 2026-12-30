@@ -7,7 +7,7 @@
 import { changes, hidden, type Answers, type Doc, type Item, type Problem } from "@yesdoc/schema";
 
 import { paymentSchedule } from "./payment-schedule.ts";
-import { previewDoc } from "./parts.ts";
+import { previewDoc, visibleAnswers } from "./parts.ts";
 
 const NAMED: Record<string, [string, string]> = { USD: ["dollar", "dollars"], CAD: ["dollar", "dollars"], AUD: ["dollar", "dollars"], NZD: ["dollar", "dollars"], EUR: ["euro", "euros"], GBP: ["pound", "pounds"] };
 
@@ -48,7 +48,7 @@ export function sayTotal(doc: Doc, answers: Answers = {}, options: { hasPayments
   const away = hidden(doc, answers);
   for (const part of doc.parts) {
     if (part.kind !== "schedule" || away.has(part.id)) continue;
-    const first = paymentSchedule(part, doc, shown.totalCents, answers, []).find((step) => step.cents !== undefined && step.cents > 0);
+    const first = paymentSchedule(part, doc, shown.totalCents, visibleAnswers(answers, away), []).find((step) => step.cents !== undefined && step.cents > 0);
     if (first?.cents !== undefined && first.cents < shown.totalCents) return `${total}, and ${spokenMoney(first.cents, doc.currency)} of it is due ${first.due ? lower(first.due) : "first"}.`;
   }
   return `${total}.`;

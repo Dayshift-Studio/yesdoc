@@ -394,13 +394,13 @@ test("realtor direct PDF upload flow: upload -> place & send without external AI
     { signer: "s1", kind: "signature", page: sigs[0]!.page, x: sigs[0]!.x, y: sigs[0]!.y, w: sigs[0]!.w, h: sigs[0]!.h },
     { signer: "s2", kind: "signature", page: sigs[1]!.page, x: sigs[1]!.x, y: sigs[1]!.y, w: sigs[1]!.w, h: sigs[1]!.h },
   ];
-  const sentRes = await fetch(`${base}/business/upload/send`, {
+  const upload = (title: string) => fetch(`${base}/business/upload/send`, {
     method: "POST",
     headers: { "content-type": "application/json", origin, cookie },
     body: JSON.stringify({
       pdf: up.pdf,
       formName: "Exclusive Seller Listing Agreement",
-      title: "Listing agreement — 40 Sample Ave",
+      title, sendId: "ab".repeat(16),
       fromName: "Northwind Realty",
       signers: [
         { id: "s1", name: "Pat Olson", email: "pat@example.com" },
@@ -409,10 +409,16 @@ test("realtor direct PDF upload flow: upload -> place & send without external AI
       places,
     }),
   });
+  const sentRes = await upload("Listing agreement — 40 Sample Ave");
   assert.equal(sentRes.status, 200);
   const sent = (await sentRes.json()) as { ok: boolean; docId: string; url: string };
   assert.equal(sent.ok, true);
   assert.match(sent.url, new RegExp(`^/business/d/${sent.docId}\\?did=`));
+  // A retry of the same page lands on the same agreement. A changed one stops first.
+  const retried = (await (await upload("Listing agreement — 40 Sample Ave")).json()) as { docId: string; url: string };
+  assert.deepEqual([retried.docId, retried.url], [sent.docId, `/business/d/${sent.docId}?did=existing`]);
+  const other = await upload("Listing agreement — 41 Sample Ave");
+  assert.deepEqual([other.status, ((await other.json()) as { code: string }).code], [409, "send_changed"]);
 
   // Business dashboard shows the uploaded form inline right after sending.
   const bizUnsignedHtml = await (await fetch(`${base}/business/d/${sent.docId}`, { headers: { cookie } })).text();

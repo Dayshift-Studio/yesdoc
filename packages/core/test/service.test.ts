@@ -353,6 +353,15 @@ test("only so many codes per version", async () => {
   await service.requestCode(docId, 2);
 });
 
+test("one signer can't use up another's codes", async () => {
+  const { service } = setup();
+  const { docId } = await service.create({ ...draft, signers: [{ id: "a", name: "Ann Lee", email: "ann@example.com" }, { id: "b", name: "Bo Lee", email: "bo@example.com" }] });
+  await service.freeze(docId, 1);
+  for (let i = 0; i < CODES_PER_VERSION; i += 1) await service.requestCode(docId, 1, "a");
+  await assert.rejects(service.requestCode(docId, 1, "a"), fails("too_many_codes"));
+  await service.requestCode(docId, 1, "b");
+});
+
 test("demo mode shows the code and says the page proves nothing", async () => {
   assert.equal(demoFromEnv({}), false);
   assert.equal(demoFromEnv({ YESDOC_DEMO_SHOW_CODE: "1" }), true);

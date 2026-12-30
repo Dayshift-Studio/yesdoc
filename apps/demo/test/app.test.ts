@@ -2897,7 +2897,7 @@ test("an assistant connects by OAuth and then speaks for the business that allow
 });
 
 test("after signing, the link says what is next in the schedule, and the business moves it along", async (t) => {
-  const { get, post, bill, signIn, lastCode, mailer } = await start(t);
+  const { get, post, bill, signIn, lastCode, mailer, service } = await start(t);
   await signIn();
   const booking = structuredClone(examples("2026-12-01").find((example) => example.slug === "photography-booking")!.doc) as any;
   booking.parts.find((p: any) => p.kind === "schedule").steps.find((s: any) => s.id === "delivery").id = "step.delivery";
@@ -2960,8 +2960,14 @@ test("after signing, the link says what is next in the schedule, and the busines
   assert.equal((await get(`/d/${docId}/receipt/2.pdf`)).status, 200);
 
   // A delivery is done when the business says so. The reader is told, and sees it.
-  assert.equal((await post(`/business/d/${docId}/step/balance/done`, {}, "business")).status, 400);
-  const done = await post(`/business/d/${docId}/step/step.delivery/done`, { note: "Gallery link is in your inbox" }, "business");
+  const head = async () => (await service.state(docId)).head.hash;
+  assert.equal((await post(`/business/d/${docId}/step/balance/done`, { reviewedHead: await head() }, "business")).status, 400);
+  // A page opened before something else happened changes nothing.
+  const stale = await post(`/business/d/${docId}/step/step.delivery/done`, { reviewedHead: "0".repeat(64) }, "business");
+  assert.equal(stale.status, 409);
+  assert.match(await stale.text(), /This form is out of date/);
+  assert.deepEqual((await service.state(docId)).done, {});
+  const done = await post(`/business/d/${docId}/step/step.delivery/done`, { note: "Gallery link is in your inbox", reviewedHead: await head() }, "business");
   assert.equal(done.headers.get("location"), `/business/d/${docId}?did=step-done#due`);
   assert.match(mailer.sent.at(-1)!.subject, /Done: Edited photos delivered/);
   assert.match(mailer.sent.at(-1)!.text, /Gallery link is in your inbox/);
@@ -2982,7 +2988,9 @@ test("after signing, the link says what is next in the schedule, and the busines
 
   mine = await flat(`/business/d/${docId}`, "business");
   assert.match(mine, /Not done after all/);
-  await post(`/business/d/${docId}/step/step.delivery/reopen`, {}, "business");
+  assert.equal((await post(`/business/d/${docId}/step/step.delivery/reopen`, {}, "business")).status, 409);
+  const reopen = new RegExp(`step/step\\.delivery/reopen"><input type="hidden" name="reviewedHead" value="([a-f0-9]{64})">`).exec(mine)![1]!;
+  await post(`/business/d/${docId}/step/step.delivery/reopen`, { reviewedHead: reopen }, "business");
   assert.equal(((await (await get(`/d/${docId}/doc.json`)).json()) as any).schedule.steps[2].status, "upcoming");
 });
 
@@ -6137,4 +6145,61 @@ test("the connector keeps a six-month retainer and both extras on a fresh draft 
   }
   const parts = (await tool("read_draft", { draftId: other.draftId })).document.parts;
   assert.ok(!parts.some((p: any) => p.kind === "schedule"));
+});
+
+test("the same editor sent twice makes one agreement and emails once", async t => {
+  const { get, post, signIn, mailer, service, appOptions } = await start(t);
+  await signIn();
+  const sendIdIn = (page: string) => /name="sendId" value="([a-f0-9]{32})"/.exec(page)![1]!;
+  const list = () => appOptions.docs!.list(10);
+  const sendId = sendIdIn(await (await get("/business/new?form=1", "business")).text());
+  const fields = {
+    sendId, title: "Trip to Calgary", date: "2026-12-01", currency: "CAD", from_name: "Half Light", from_email: "studio@example.com",
+    to_name: "Pat Olson", signer_name: "Pat Olson", signer_email: "pat@example.com", i0_text: "Travel", i0_price: "500", note: "First",
+  };
+  // Both presses can arrive at once.
+  const both = await Promise.all([post("/business/new", fields, "business"), post("/business/new", fields, "business")]);
+  assert.deepEqual(both.map(one => one.status), [303, 303]);
+  const [docId] = await list();
+  assert.equal((await list()).length, 1);
+  assert.equal(mailer.sent.length, 1);
+  assert.deepEqual(both.map(one => new URL(one.headers.get("location")!, "http://x").searchParams.get("did")).sort(), ["existing", "sent-mailed"]);
+
+  // A late retry still finds it, even after a revision.
+  const { doc } = await service.doc(docId!);
+  await service.revise(docId!, { ...doc, title: "Trip to Banff" }, "New town");
+  const late = await post("/business/new", fields, "business");
+  assert.equal(late.headers.get("location"), `/business/d/${docId}?did=existing`);
+  assert.match(await (await get(late.headers.get("location")!, "business")).text(), /still just one/);
+
+  // Different words from the same page stop once, then can be sent on purpose.
+  const other = { ...fields, title: "Trip to Jasper" };
+  const changed = await post("/business/new", other, "business");
+  assert.equal(changed.status, 409);
+  const again = await changed.text();
+  assert.match(again, /already sent an agreement with different details/);
+  assert.equal((await list()).length, 1);
+  assert.notEqual(sendIdIn(again), sendId);
+  assert.equal((await post("/business/new", { ...other, sendId: sendIdIn(again) }, "business")).status, 303);
+  assert.equal((await list()).length, 2);
+
+  // The parts editor works the same way.
+  const parts = await (await get("/business/new?parts=1", "business")).text();
+  const json = { json: JSON.stringify(sampleDoc("2026-12-01")), note: "", sendId: sendIdIn(parts) };
+  for (let i = 0; i < 2; i++) assert.equal((await post("/business/new", json, "business")).status, 303);
+  assert.equal((await list()).length, 3);
+});
+
+test("a self-send naming a phone waits for the emailed confirmation, and a trial drops it", async t => {
+  const { base, post, mailer, service, appOptions } = await start(t, { openSend: true });
+  const me = "me@example.com";
+  const document = { ...sampleDoc("2026-12-01"), from: { name: "Me", email: me }, cc: undefined, signers: [{ id: "s1", name: "Me", email: me, phone: "+17805550142" }] };
+  const response = await fetch(base + "/api/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ document }) });
+  assert.equal(response.status, 202);
+  assert.equal((await appOptions.docs!.list(10)).length, 0);
+  assert.deepEqual(mailer.sent.map(mail => mail.to), [me]);
+
+  assert.ok((await post("/try", { document: JSON.stringify(document), email: me })).status < 400);
+  const [docId] = await appOptions.docs!.list(10);
+  assert.equal((await service.doc(docId!)).doc.signers[0]!.phone, undefined);
 });

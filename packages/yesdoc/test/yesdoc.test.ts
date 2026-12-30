@@ -60,6 +60,8 @@ test("toSelf makes the sender and every signer one address, and tryLink carries 
   assert.ok(!("cc" in mine));
   assert.equal(mine.from.email, "me@example.com");
   assert.deepEqual(mine.signers!.map((s) => s.email), ["me@example.com"]);
+  const phoned = toSelf({ ...draft(), signers: [{ id: "s1", name: "Pat", email: "pat@example.com", phone: "+17805550142" }] }, "me@example.com");
+  assert.deepEqual(phoned.signers, [{ id: "s1", name: "Pat", email: "me@example.com" }]);
   const noSigners = toSelf({ ...draft(), signers: undefined }, "me@example.com");
   assert.deepEqual(noSigners.signers, [{ id: "s1", name: "Sam Rivera", email: "me@example.com" }]);
   assert.throws(() => tryLink(draft()), /fictional/);

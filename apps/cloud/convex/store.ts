@@ -1271,7 +1271,8 @@ export const addDraft = mutation({
   },
 });
 
-/** Saves only on top of the revision the caller read: one transaction. */
+/** Saves only on top of the revision the caller read: one transaction.
+ * What the person tried on the page since that read is kept. */
 export const saveDraft = mutation({
   args: { key: v.string(), id: v.string(), rev: v.number(), body: v.string() },
   handler: async (ctx, { key, id, rev, body }) => {
@@ -1281,7 +1282,8 @@ export const saveDraft = mutation({
       .withIndex("by_draft", (q) => q.eq("id", id))
       .unique();
     if (!row || row.rev !== rev) return false;
-    await ctx.db.patch(row._id, { rev: rev + 1, body });
+    const { answers, answeredAt } = JSON.parse(row.body);
+    await ctx.db.patch(row._id, { rev: rev + 1, body: answeredAt ? JSON.stringify({ ...JSON.parse(body), answers, answeredAt }) : body });
     return true;
   },
 });
