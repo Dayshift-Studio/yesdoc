@@ -146,7 +146,7 @@ export const FAMILIES: Family[] = [
         title: "Price",
         slots: [{ id: "price", type: "cents", says: "the price for the work" }],
         look: (values) => ({ look: "offers", offers: piecesOf(values).map((one, i) => ({ id: `price-${i + 1}`, text: one.qty > 1 ? `${one.qty} × ${one.text}` : one.text, cents: one.cents === undefined ? undefined : one.cents * one.qty })) }),
-        parts: (values) => [{ kind: "lines", id: "price", title: "Price", items: piecesOf(values).map((one, i) => line(`price-${i + 1}`, one.text, one.cents, { qty: one.qty })) }],
+        parts: (values) => [{ kind: "lines", id: "price", title: cap(text(values, "heading") ?? "Price"), items: piecesOf(values).map((one, i) => line(`price-${i + 1}`, one.text, one.cents, { qty: one.qty })) }],
       },
       {
         id: "per-unit",

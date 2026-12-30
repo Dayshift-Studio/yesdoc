@@ -3991,6 +3991,13 @@ test("the screen listens to the call and sketches what's still to come; the agen
   assert.deepEqual(again.structuredContent.heard.added, []);
   assert.match(again.content[0].text, /Nothing new to add/);
 
+  // The job's name heads its pieces, and the assistant is told it carries no price.
+  const { draftId: pieces } = (await tool("start_draft", { fields: { title: "Repaint" } })).structuredContent;
+  const repaint = await tool("add_from_words", { draftId: pieces, terms: "Kitchen repaint, walls $3,200, trim $900, 30% deposit" });
+  assert.match(repaint.content[0].text, /"Kitchen repaint" heads the price list, with no price of its own/);
+  assert.equal(repaint.structuredContent.totalCents, 410000);
+  assert.equal(repaint.structuredContent.heard.notInIt, undefined);
+
   // A cutoff said in hours is never rounded to days: the terms stay open, and the agent and the read-back say so.
   const hours = (await tool("start_draft", { fields: { title: "Deck repair", from: { name: "Oak & Iron" }, to: { name: "Pat" }, currency: "CAD" } })).structuredContent.draftId;
   const cut = await tool("add_from_words", { draftId: hours, terms: "Deck repair, $3,000. Full refund if they cancel at least 36 hours before." });

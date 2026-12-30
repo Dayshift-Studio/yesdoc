@@ -273,13 +273,25 @@ function offersRefund(text: string): boolean {
   return /\b(?:full refund|\d{1,3}\s*%\s*(?:refund\w*|back)|(?:gets?|receives?|are owed)\s+(?:the|their|a|all|everything|it)?\s*(?:deposit|money|payment|refund|everything)?[^.;]{0,12}?\b(?:back|refunded)|deposit back)\b/i.test(text);
 }
 
+/** A whole job, made of the pieces that follow it. "Deck" or "wedding photography" could be work of its own, still to price. */
+const WHOLE_JOB = /\b(?:repaint|reno(?:vation)?s?|remodel(?:ling|ing)?|refresh|makeover|rebuild|build|overhaul|restoration|conversion|fit-?out|redesign|project|job)$/i;
+const SENTENCE = /\b(?:i|we|you|they|he|she|it|needs?|wants?|is|are|was|has|have|for|with|without|plus|then|no|not|don['’]t|skip|remove|except|including)\b/i;
+
+/** The job's name said before its pieces: "kitchen repaint, walls $3,200, trim $900", "quote for a bath: tile $900, demo $400". */
+function headingIn(said: string, colon: boolean): string | undefined {
+  const words = said.trim().replace(/^(?:an?\s+|the\s+)?(?:quote|proposal|estimate|contract|agreement|price)\s+(?:for|on)\s+/i, "").replace(/^(?:an?|the)\s+/i, "");
+  if (!/^[a-z]/i.test(words) || words.length > 60 || words.split(/\s+/).length > 5 || SENTENCE.test(words) || !(colon || WHOLE_JOB.test(words))) return undefined;
+  return /^(?:prices?|pricing|quote|proposal|estimate|items?|work|scope|terms|costs?|project|job)$/i.test(words) ? undefined : words;
+}
+
 /** Work said piece by piece, each with its own price: "logo $1,500 plus three templates at $120 each",
  * "$1,850 labour, $420 paint". Every price of the work must read plainly as one piece. If any doesn't, or the
  * words could be a choice or a payment, nothing is taken and the prices are said back as still to add. */
-function piecesIn(t: string, at: number[], money: (raw: string) => number | undefined): Piece[] | undefined {
+function piecesIn(t: string, at: number[], money: (raw: string) => number | undefined): { pieces: Piece[]; heading?: string } | undefined {
   if (at.length < 2 || /\b(?:or|either|vs|versus|packages?|tiers?|options?|levels?|plans?|basic|standard|premium|deluxe|bronze|silver|gold)\b/i.test(t)) return undefined;
   const NOT_WORK = /\b(?:deposit|down|up ?front|balance|rest|remainder|retainer|fee|refund\w*|late|total|budget|discount|off|credit|tax|instal?lments?|payments?|now|later|then|hours?|days?|weeks?|months?)\b/i;
   const pieces: Piece[] = [];
+  let heading: string | undefined;
   let from = 0;
   // Commas inside a number ("$1,500") don't end a piece, and "and" ends one only beside a price ("kitchen and bath tile $900" is one).
   const split = t.split(/(,(?!\d)|[;:.](?!\d)|\s\+\s|\bplus\b|\band\b(?=\s*\$)|(?<=\$\s?[\d,.]+k?(?:\s+each)?\s)and\b)/i);
@@ -289,6 +301,11 @@ function piecesIn(t: string, at: number[], money: (raw: string) => number | unde
     if (i % 2) continue;
     const words = said.trim();
     if (!here.length) {
+      // The job's name, right before its first priced piece, heads the list instead of being taken for work left out.
+      if (i === 0 && at[0]! < from + (split[1]?.length ?? 0) + (split[2]?.length ?? 0) && !NOT_WORK.test(words)) {
+        heading = headingIn(words, split[1] === ":");
+        if (heading) continue;
+      }
       // Words with no price must be a heading, or about paying or timing. Anything else might be work left out.
       if (words && split[i + 1] !== ":" && !NOT_WORK.test(words) && !/\d|\b(?:GST|HST|PST|QST|VAT|deliver\w*|sign\w*|complet\w*|optional)\b/i.test(words)) return undefined;
       continue;
@@ -306,7 +323,7 @@ function piecesIn(t: string, at: number[], money: (raw: string) => number | unde
     if (here.length > 1 || !cents || !qty || !text || text.split(/\s+/).length > 6 || NOT_WORK.test(text)) return undefined;
     pieces.push({ text, cents, qty });
   }
-  return pieces.length === at.length ? pieces : undefined;
+  return pieces.length === at.length ? { pieces, ...(heading ? { heading } : {}) } : undefined;
 }
 
 // A rate on the document applies to every priced line. Accept an unqualified
@@ -469,7 +486,7 @@ export function factsOf(text: string): Facts {
   } else if (amounts.length >= 2) values.prices = amounts;
   if (amounts.length === 1) values.price = amounts[0];
   const pieces = range || count ? undefined : piecesIn(t, pricedAt.map((m) => m.index!), money);
-  if (pieces) values.pieces = pieces;
+  if (pieces) Object.assign(values, pieces);
   if (rate) {
     values.rate = money(rate[1]!);
     values.unit = rate[2]!.toLowerCase().replace(/^hr$/, "hour").replace(/^(person|head)$/, "guest");
