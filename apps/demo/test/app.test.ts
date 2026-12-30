@@ -20,6 +20,7 @@ import { check, type Doc } from "@yesdoc/schema";
 import { verifyPdf } from "@yesdoc/verify";
 
 import { BINARY, CODES_PER_HOUR, createApp, readAssets, OPEN_SENDS_PER_SENDER_PER_HOUR, STATIC, type AppOptions } from "../src/app.ts";
+import { LETTER_ART } from "../src/document-card.ts";
 import { copyAction } from "../src/copy-delivery.ts";
 import { pluginSkillMd, SCHEMA_ID, skillMd } from "../src/agents.ts";
 import { createOAuth, memoryOAuth } from "../src/oauth.ts";
@@ -5344,6 +5345,13 @@ test("edit_draft refuses moves in the wrong shape and changes nothing, but keeps
   // A part with something still to fill in is a draft, not a mistake.
   const open = await tool("edit_draft", { draftId, moves: [{ op: "add_part", part: { kind: "field", id: "when", type: "date" } }] });
   assert.equal(open.isError, undefined, open.content[0].text);
+});
+
+test("the offline chat letterhead uses the same mark as the site", () => {
+  const icon = readFileSync(new URL("../public/icon.svg", import.meta.url), "utf8");
+  // The nested SVG supplies its own position and size on the letterhead.
+  const artwork = icon.slice(icon.indexOf(">") + 1, icon.lastIndexOf("</svg>")).trim();
+  assert.ok(artwork && LETTER_ART.includes(artwork));
 });
 
 test("public pages, guides and the app all link the exact version of the tab icon", async (t) => {
