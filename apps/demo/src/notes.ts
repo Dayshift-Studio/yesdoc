@@ -404,14 +404,15 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     return started ? key : undefined;
   }
 
-  /** What an assistant needs to know before it reads: the rules, where notes can go, and how to leave them. */
-  function guide(docId: string, doc: Doc, key?: string) {
+  /** What an assistant needs to know before it reads: the rules, where notes can go, and how to leave them.
+   * One already connected uses its tools, so it gets no other address to send to. */
+  function guide(docId: string, doc: Doc, key?: string, connected = false) {
     return {
       about:
         "For an assistant reading this agreement on behalf of the person it was sent to. You can leave private notes beside the parts that need their attention; they see your notes next to those parts as they read and sign.",
       rules: RULES,
       leaveNotes: {
-        how: `Only use leave_notes when the reader asks to save notes. Reading already displays the agreement. Without those tools use the reader connector at ${connectorUrl}/mcp/reader or POST ${publicUrl}/d/${docId}/notes with JSON.`,
+        how: `Only use leave_notes when the reader asks to save notes. Reading already displays the agreement.${connected ? "" : ` Without those tools use the reader connector at ${connectorUrl}/mcp/reader or POST ${publicUrl}/d/${docId}/notes with JSON.`}`,
         body: {
           assistant: "What you are called, e.g. the product name. Optional.",
           summary: `Up to ${MAX_SUMMARY} characters on the agreement as a whole: what it is and the few things that matter most. Optional.`,
@@ -435,12 +436,12 @@ export function createReaderNotes(options: ReaderNotesOptions) {
   }
 
   /** The document for the reader's assistant: the rules first, then the sender's document fenced off as data. */
-  async function forAssistant(docId: string, key?: string, snapshot?: { doc: Doc; state: DocState }) {
+  async function forAssistant(docId: string, key?: string, snapshot?: { doc: Doc; state: DocState }, connected = false) {
     const { doc, state } = snapshot ?? await service.doc(docId);
     const set = await held(docId, key);
     const aimed = aimedAtAssistant(doc);
     return {
-      ...guide(docId, doc, set && key),
+      ...guide(docId, doc, set && key, connected),
       ...(aimed.length
         ? {
             mayAddressAnAssistant: {
@@ -1036,7 +1037,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       // Build the card and the assistant's terms from one revision. Keep the
       // display data out of the text response so sender text stays fenced.
       const snapshot = await service.doc(at.docId);
-      const body = await forAssistant(at.docId, at.key, snapshot);
+      const body = await forAssistant(at.docId, at.key, snapshot, true);
       const view = await tried(at.docId, {}, "reader", at.key, snapshot);
       const { agreement, ...mine } = body;
       if (view.review && !view.closed && agreement.changed?.changes.length)
