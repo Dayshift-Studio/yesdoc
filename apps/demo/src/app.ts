@@ -337,6 +337,7 @@ export const STATIC: Record<string, string> = {
   "connect.js": "text/javascript; charset=utf-8",
   "local-time.js": "text/javascript; charset=utf-8",
   "icon.svg": "image/svg+xml",
+  "wordmark.svg": "image/svg+xml",
 };
 
 /** Files that are not text: the front page's typeface and the picture shown when its link is shared. */
@@ -348,6 +349,12 @@ export const BINARY: Record<string, string> = {
   "newsreadersite.woff2": "font/woff2",
   "instrumentsans.woff2": "font/woff2",
   "og.png": "image/png",
+  // The pictures on YesDoc's page in assistants' directories: real cards, showing made-up agreements.
+  "cardquote.png": "image/png",
+  "cardnotes.png": "image/png",
+  "cardchange.png": "image/png",
+  "cardwaiting.png": "image/png",
+  "cardcoming.png": "image/png",
   "sample.pdf": "application/pdf",
   "storycloseplate.webp": "image/webp",
   "storycloseplatesmall.webp": "image/webp",
