@@ -2734,11 +2734,13 @@ test("people's links move to the public address while connectors keep theirs", a
   assert.equal(sent.status, 201, JSON.stringify(answer));
   assert.ok(answer.page.startsWith(`${base}/d/`));
 
-  // What the reader's connector tells an assistant names the connector's address too.
+  // An assistant already connected uses the tools it has: it is given no other address to send notes to.
   const read = await json("/mcp/reader", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_agreement", arguments: { link: answer.page } } });
   const said = await read.text();
-  assert.ok(said.includes(`${connectorUrl}/mcp/reader`), said.slice(0, 400));
-  assert.ok(!said.includes(`${base}/mcp`));
+  assert.ok(said.includes("leave_notes"), said.slice(0, 400));
+  assert.doesNotMatch(said, /\/mcp\b|POST http/);
+  // One that only read the page's own data still learns where the reader's connector is.
+  assert.ok((await (await get(`${new URL(answer.page).pathname}/doc.json`)).text()).includes(`${connectorUrl}/mcp/reader`));
 });
 
 test("an assistant connects by OAuth and then speaks for the business that allowed it", async (t) => {

@@ -106,7 +106,7 @@ import { createDesk, memoryDesk, markOf, nameOf, type AgentDesk } from "./desk.t
 import { createEvents, type EventSubs } from "./events.ts";
 import * as notesView from "./notes-view.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "./legal.ts";
-import { isPersonalPdf, LOCAL_PDF_BYTES, localPdfTransfer } from "./local-pdf.ts";
+import { isPersonalPdf } from "./local-pdf.ts";
 import { dayIn, termAct, termNews, termReviews, termSaid, zoneSays } from "@yesdoc/core";
 import { slotKey, slotTime, scheduleTitle, verifySchedule } from "./schedule-view.ts";
 import { requestProof, type RequestFields, type CodePrompt, type ProofFields } from "./request-proof.ts";
@@ -4554,8 +4554,6 @@ export function createApp(options: AppOptions) {
     return current;
   }
 
-  const transfer = localPdfTransfer({ service, store, now, publicUrl, businessKey: options.businessKey, selfSignUrl });
-
   // A short, non-authorizing reference lets a person compare accounts
   // without an assistant listing agreements or learning the email address.
   const accountRef = (id: string) => createHmac("sha256", sessionKey).update("connection:" + id).digest("hex").slice(0, 10).toUpperCase();
@@ -4580,7 +4578,6 @@ export function createApp(options: AppOptions) {
       return look;
     },
     formCardKey: createHmac("sha256", options.businessKey).update("yesdoc-form-card").digest(),
-    localPdfUpload: transfer.issue,
     scheduling: {
       async enable(owner, docId, input) {
         const { doc } = await scheduleOwner(owner, docId);
@@ -5901,24 +5898,6 @@ export function createApp(options: AppOptions) {
       const statelessApi = path === "/mcp/reader" || path === "/mcp" || /^\/mcp\/k\/[A-Za-z0-9_-]{16,200}$/.test(path) || path === "/oauth/register" || path === "/oauth/token" || path === "/api/send" || path === "/api/in-person";
       if (!statelessApi && (req.headers["sec-fetch-site"] === "cross-site" || (req.headers.origin !== "null" && !fromThisSite(ctx))))
         throw new HttpError(403, "This form was sent from another site.");
-    }
-
-    if (method === "POST" && path === "/business/upload/local" && connectorOn) {
-      const reply = (status: number, body: unknown) =>
-        send(ctx, status, "application/json; charset=utf-8", JSON.stringify(body), { "Cache-Control": "no-store" });
-      const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? "")?.[1];
-      if (!token || !fromThisSite(ctx)) return reply(403, { error: "A private upload token is required." });
-      if (req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/pdf")
-        return reply(415, { error: "Send the original PDF." });
-      try {
-        return reply(200, await transfer.accept(token, new Uint8Array(await read(ctx, LOCAL_PDF_BYTES))));
-      } catch (error) {
-        if (error instanceof HttpError || (error instanceof YesdocError && error.code === "too_big"))
-          return reply(413, { error: "Choose a PDF up to 4 MB." });
-        if (!(error instanceof YesdocError)) throw error;
-        if (error.code === "bad_transfer") return reply(403, { error: "Request a new upload for this file." });
-        return reply(400, { error: "This PDF could not be prepared. Check the original file or use the sender’s signing invitation." });
-      }
     }
 
     if (payments && method === "GET" && (path === "/payment/return" || path === "/payment/cancel"))

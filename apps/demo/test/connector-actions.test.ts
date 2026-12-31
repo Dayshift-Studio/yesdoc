@@ -17,7 +17,7 @@ const business = "glazier";
 const documentId = "J1pQ8aDPxYfUceWsPLqU7g";
 const unused = async () => assert.fail("unexpected call");
 
-async function setup(options: Pick<ConnectorOptions, "scheduling" | "localPdfUpload" | "fetch" | "templates" | "canSaveTemplates" | "send" | "now"> = {}) {
+async function setup(options: Pick<ConnectorOptions, "selfSignUrl" | "scheduling" | "fetch" | "templates" | "canSaveTemplates" | "send" | "now"> = {}) {
   const docs = memoryDocIndex();
   await docs.add(documentId, "2026-12-14T17:00:00Z", business);
   const connector = createConnector({
@@ -35,7 +35,7 @@ async function setup(options: Pick<ConnectorOptions, "scheduling" | "localPdfUpl
 }
 
 test("only a connector equipped for scheduling advertises how to ask a signer about a time", async () => {
-  const { rpc } = await setup({ scheduling: { enable: unused, offer: unused, cancel: unused } });
+  const { rpc } = await setup({ scheduling: { enable: unused, offer: unused, cancel: unused }, selfSignUrl: unused });
   const { instructions } = await rpc("initialize");
   assert.match(instructions, /enable_schedule.*offer_schedule.*get_document/);
   const { tools } = await rpc("tools/list");
@@ -53,39 +53,14 @@ test("only a connector equipped for scheduling advertises how to ask a signer ab
   assert.equal((await offline.tool("enable_schedule", { documentId })).isError, true);
 });
 
-test("a local PDF handoff uses only a digest and a private upload credential, never the file or a recipient", async () => {
-  const localSha256 = "6b".repeat(32);
-  const transfer = { uploadUrl: "https://yesdoc.test/business/upload/private", token: "Q".repeat(43) };
-  let calls = 0;
-  const { tool, rpc } = await setup({ localPdfUpload: async (owner, digest) => {
-    calls++;
-    assert.equal(owner, business);
-    assert.equal(digest, localSha256);
-    return transfer;
-  } });
-  const request = { selfSign: true, localSha256 };
-  for (const extra of [{ selfSign: "true" }, { selfSign: false }, { localSha256: "" }, { localSha256: [localSha256] },
-    { localSha256: localSha256 + "0" }, { to: "sam@example.test" }, { pdf: localSha256 }, { file: {} }, { url: "https://example.test/" }]) {
-    const rejected = await tool("upload_form", { ...request, ...extra });
-    assert.equal(rejected.isError, true);
-  }
-  assert.equal(calls, 0);
-  const response = await tool("upload_form", request);
-  assert.ok(!response.isError);
-  assert.equal(calls, 1);
-  const { preview, ...credential } = response.structuredContent;
-  assert.deepEqual(credential, transfer);
-  assert.deepEqual(preview.blocks, []);
-  assert.match(preview.status, /review.*YesDoc/i);
-  assert.doesNotMatch(JSON.stringify(preview), /https?:|QQQQ|6b6b6b/);
-  assert.ok(response.content[0].text.includes(transfer.uploadUrl));
-  assert.ok(response.content[0].text.includes(transfer.token));
-  assert.match(response.content[0].text, /POST.*application\/pdf.*Bearer.*redirect/i);
-  const listed = (await rpc("tools/list")).tools.find((item: any) => item.name === "upload_form");
-  assert.ok(listed.inputSchema.properties.localSha256);
-  const unavailable = await (await setup()).tool("upload_form", request);
-  assert.equal(unavailable.isError, true);
-  assert.match(unavailable.content[0].text, /\/business\/upload\?self=1/);
+test("the connector never hands an assistant an upload address or a key, even one with an old tool list", async () => {
+  const { tool, rpc } = await setup();
+  const listed = JSON.stringify((await rpc("tools/list")).tools);
+  assert.doesNotMatch(listed, /localSha256|uploadUrl|secret|bearer|\bPOST\b/i);
+  const old = await tool("upload_form", { selfSign: true, localSha256: "6b".repeat(32) });
+  assert.equal(old.isError, true);
+  assert.match(old.content[0].text, /\/business\/upload\?self=1/);
+  assert.doesNotMatch(JSON.stringify(old), /uploadUrl|bearer|token/i);
 });
 
 const rule = {
@@ -178,12 +153,13 @@ test("withdrawing a time request requires fresh business approval for that exact
 });
 
 test("a host with a cached tool list can discover signing and time approvals through get_schema", async () => {
-  const { tool } = await setup({ scheduling: { enable: unused, offer: unused, cancel: unused }, localPdfUpload: unused });
+  const { tool } = await setup({ scheduling: { enable: unused, offer: unused, cancel: unused }, selfSignUrl: unused });
   const reply = await tool("get_schema");
   const workflows = reply.structuredContent.workflows;
   // The directory refuses tools that send an assistant to another address for its instructions.
   assert.doesNotMatch(JSON.stringify(workflows), /agents\.md/);
-  assert.match(workflows.signMyPdf, /selfSign.*localSha256/);
+  assert.match(workflows.signMyPdf, /selfSign: true/);
+  assert.doesNotMatch(JSON.stringify(workflows), /localSha256|uploadUrl/);
   assert.match(workflows.signMyPdf, /https:\/\/yesdoc.test\/business\/upload\?self=1/);
   assert.match(workflows.timeRequests, /enable_schedule.*offer_schedule.*get_document/);
   assert.match(workflows.discovery, /refresh/i);
