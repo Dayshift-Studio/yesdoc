@@ -19,6 +19,8 @@ import { DRAFT_TRIAL_SCRIPT, DRAFT_TRIAL_STYLE } from "./draft-trial.ts";
 export type Preview = {
   title: string;
   from: string;
+  /** Binds a standalone preview to its server-priced alternatives. */
+  optionsId?: string;
   look?: BrandLook;
   recipient?: string;
   /** Client, date and intended signers. This preview never attests to a signature. */
@@ -295,7 +297,7 @@ const SCRIPT = `
       into.appendChild(needs);
     }
   }
-  function drawBody(p, root, edit) {
+  function drawBody(p, root, edit, trial) {
     p.blocks.forEach(function (block, index) {
       var before = edit && edit.before.blocks[index];
       if (block.when) root.appendChild(el("p", "when", block.when));
@@ -308,7 +310,7 @@ const SCRIPT = `
         var table = el("table", "lines");
         (block.items || []).forEach(function (item, i) {
           var original = before && before.items && before.items[i];
-          var row = el("tr", (item.tags || []).includes("Optional · excluded") ? "extra" : "");
+          var row = el("tr", !trial && (item.tags || []).includes("Optional · excluded") ? "extra" : "");
           if (edit && item.edit) {
             var cell = el("td", "editable");
             cell.colSpan = 2;
@@ -318,10 +320,13 @@ const SCRIPT = `
             return;
           }
           var what = el("td", "", item.text);
-          (item.tags || []).forEach(function (tag) { what.appendChild(el("span", "tag", tag)); });
+          if (!trial || !trial.choice(what, item, index, i)) {
+            (item.tags || []).forEach(function (tag) { what.appendChild(el("span", "tag", tag)); });
+          }
           if (item.detail) what.appendChild(el("span", "detail soft", item.detail));
           row.appendChild(what);
           var value = el("td", "", item.amount);
+          if (trial) trial.payment(index, value);
           if (original) edit.delta(value, original.amount, item.amount);
           row.appendChild(value);
           table.appendChild(row);
@@ -337,12 +342,14 @@ const SCRIPT = `
     });
     if (Array.isArray(p.totals) && p.totals.length) {
       var totals = el("div", "totals");
+      if (trial) totals.setAttribute("aria-live", "polite");
       p.totals.forEach(function (row, index) {
         var line = el("div", row.total ? "total" : "");
         var label = el("span", "", row.label);
         if (row.total && (p.currency === "CAD" || p.currency === "USD")) label.appendChild(el("span", "soft", p.currency));
         line.appendChild(label);
         var value = el("span", "", row.value);
+        if (trial) trial.totals.push(value);
         if (edit && edit.before.totals && edit.before.totals[index]) edit.delta(value, edit.before.totals[index].value, row.value);
         line.appendChild(value);
         totals.appendChild(line);

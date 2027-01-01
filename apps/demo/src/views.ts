@@ -723,6 +723,7 @@ export function signIn(
   <section class="entry-panel">
     ${notice("error", options.error)}
     ${offerChatGPT ? html`${chatGPTLink("Open in ChatGPT", "entry-action launch-chatgpt")}
+      <p class="hint">Connect once. In a new chat, type <strong>@</strong> and choose <strong>YesDoc</strong>.</p>
       <p class="connect-divider">For other assistants</p>` : ""}
     ${options.byEmail ? html`<form method="post" action="/business/signin">
       <label class="field"><span>Your email</span><input name="email" type="email" autocomplete="email" value="${options.lastEmail ?? ""}" placeholder="you@company.com" required ${offerChatGPT ? "" : "autofocus"}></label>

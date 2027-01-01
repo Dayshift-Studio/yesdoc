@@ -18,6 +18,7 @@
 // message (or a batch) per POST, answered as JSON. There are no sessions and
 // no server-sent events, because no tool here takes long or calls back.
 
+import { quoteOptions } from "./quote-options.ts";
 import { withTitles } from "./tool-titles.ts";
 import { CARD_SEND, FORM_ACTIONS, FORM_PASS, formPasses, type CardSend } from "./form-actions.ts";
 import { inTurns } from "./in-turns.ts";
@@ -1999,6 +2000,7 @@ export function createConnector(options: ConnectorOptions) {
         // Even clients with a cached tool list can use the original schema
         // call. Put the short guide before the long document definition.
         const workflows = {
+          firstQuote: "For a fictional preview, use check_document once with example.test contacts. Keep alternatives as choices, extras optional and deposits in the schedule. Never save or send a preview. For a real quote with missing details, use start_draft with the known facts, then ask only for what is missing. Never invent real contact details or terms.",
           savedForms: SAVED_FORM_GUIDE,
           outstandingSignatures: SIGNATURE_GUIDE,
           discovery: "Check your available tools and arguments first. If a capability is missing, refresh the YesDoc connection or use the web fallback. Never claim an action you cannot perform.",
@@ -2021,7 +2023,9 @@ export function createConnector(options: ConnectorOptions) {
         const text = outline(got.doc, shown, todo);
         const audience = await deliveryFor(owner, got.doc);
         const warnings = warningsFor(got.doc, today());
-        return said(`Document structure checked. ${audience.text}${toCheck(warnings).map((line) => `\n${line}`).join("")}\n\nThis is what the client would see:\n\n${text}`, {
+        const preview = name === "check_document" ? previewOf(got.doc, shown, todo, await letterhead(owner, got.doc)) : undefined;
+        const trial = preview && quoteOptions(got.doc, shown);
+        const result = said(`Document structure checked. ${audience.text}${toCheck(warnings).map((line) => `\n${line}`).join("")}\n\nThis is what the client would see:\n\n${text}`, {
           ok: true,
           ...audience.fields,
           problems: [],
@@ -2029,8 +2033,9 @@ export function createConnector(options: ConnectorOptions) {
           totals: { subtotalCents: shown.subtotalCents, taxCents: shown.taxCents, totalCents: shown.totalCents, currency: got.doc.currency },
           stillToAnswer: todo,
           outline: text,
-          ...(name === "check_document" ? { preview: previewOf(got.doc, shown, todo, await letterhead(owner, got.doc)) } : {}),
+          ...(preview ? { preview: trial ? { ...preview, optionsId: trial.id } : preview } : {}),
         });
+        return trial ? { ...result, _meta: { "yesdoc/options": trial } } : result;
       }
       case "propose_document": {
         if (args.templateVersion !== undefined && args.template === undefined)

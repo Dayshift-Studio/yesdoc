@@ -67,6 +67,13 @@ button.working > [role=status] { position:absolute; inset:0; display:grid; place
 .document .sheet-body .lines:first-child { margin-top:5px; }
 .document .lines td:first-child { font-weight:600; }
 .document .lines .detail { font-weight:400; }
+.document .lines .try-line { display:flex; align-items:baseline; min-height:44px; padding-block:11px; gap:9px; width:100%; cursor:pointer; }
+.try-line input { flex:none; align-self:flex-start; margin:2px 0 0; width:17px; height:17px; accent-color:light-dark(#22231e,#ffe360); cursor:pointer; }
+.document .lines td:has(.try-line) { padding-block:0; }
+.try-line .tag { white-space:nowrap; }
+.try-line + .detail { margin:-8px 0 10px 26px; }
+.try-line input:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+.try-line:has(input:not(:checked)), .document .lines tr:has(.try-line input:not(:checked)) td:last-child { color:var(--muted); }
 .document .lines .extra td:last-child { color:var(--muted); font-weight:450; }
 .document .lines .extra .tag { color:var(--muted); }
 #root.studio.compact .card-actions { border-top:1px solid var(--rule); }
@@ -308,13 +315,65 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
     };
   }
 
-  var snapshot;
+  // Only this unsaved preview changes. The host may omit widget metadata,
+  // in which case the same snapshot is still a readable, static quote.
+  function previewChoices(p, options) {
+    if (!options || !p.optionsId || options.id !== p.optionsId || p.draft || p.reviewUrl || p.liveUrl) return;
+    var inputs = [], payments = [], totals = [];
+    var selected = options.initial;
+    // Don't mutate the host's result. Keep the preview total when folded.
+    p.totals = p.totals.map(function (row) {
+      return Object.assign({}, row, row.total ? { label: "Preview total" } : {});
+    });
+    function choose() {
+      var match = options.variants.find(function (variant) {
+        return inputs.every(function (input, i) { return variant.selected[i] === input.checked; });
+      });
+      if (!match) {
+        inputs.forEach(function (input, i) { input.checked = selected[i]; });
+        return;
+      }
+      selected = match.selected;
+      totals.forEach(function (cell, i) {
+        p.totals[i].value = cell.textContent = match.totals[i];
+      });
+      payments.forEach(function (cell, i) { cell.textContent = match.amounts[i]; });
+      size();
+    }
+    return {
+      totals: totals,
+      payment: function (index, cell) {
+        if (options.payments.includes(index)) payments.push(cell);
+      },
+      choice: function (cell, item, part, row) {
+        var i = options.controls.findIndex(function (c) { return part === c.part && row === c.row; });
+        if (i < 0) return false;
+        var group = options.controls[i].group;
+        var label = el("label", "try-line"), input = el("input");
+        input.type = group ? "radio" : "checkbox";
+        if (group) input.name = "try-" + group;
+        input.checked = selected[i];
+        input.onchange = choose;
+        inputs[i] = input;
+        var name = el("span", "", item.text);
+        if (!group) name.appendChild(el("span", "tag", "Optional"));
+        label.append(input, name);
+        cell.replaceChildren(label);
+        return true;
+      },
+    };
+  }
+
+  var snapshot, hasOptions;
   function documentCard(p, meta) {
     var key = contentKey(p);
+    p = Object.assign({}, p);
+    var trial = previewChoices(p, meta && meta["yesdoc/options"]);
     var given = meta && meta["yesdoc/send"];
     var fresh = given && p.reviewUrl && p.reviewUrl.endsWith("/" + given.proposalId) &&
       Array.isArray(given.to) && Array.isArray(given.cc) && given.pass && (!sending || sending.proposalId !== given.proposalId);
-    if (snapshot === key && !fresh && root.querySelector(".reader")) return;
+    if (snapshot === key && !fresh && (!trial || hasOptions) && root.querySelector(".reader")) return;
+    hasOptions = Boolean(trial);
     if (fresh) sending = given;
     else if (snapshot !== key) sending = null;
     root.removeAttribute("aria-busy");
@@ -335,7 +394,7 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
       changes.append(el("strong", "", "What would change"), list(p.changes));
       body.appendChild(changes);
     }
-    drawBody(p, body);
+    drawBody(p, body, null, trial);
     if (p.footer) body.appendChild(el("p", "soft", p.footer));
     var actions = el("div", "card-actions");
     var toggle = el("button", "disclose");
@@ -382,7 +441,7 @@ export const CARD_SCRIPT = LETTER_SCRIPT + String.raw`
       if (amount) amount.remove();
       if (!expanded) cardAmount(p, actions);
       toggle.setAttribute("aria-expanded", String(expanded));
-      toggle.textContent = expanded ? "Collapse" : "View details";
+      toggle.textContent = expanded ? "Collapse" : trial ? "Try options" : "View details";
       if (stage) {
         actions.replaceChildren();
         desk.paint(actions);

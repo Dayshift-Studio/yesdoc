@@ -64,6 +64,11 @@ h1{font:705 min(5.55vw,79px)/1.04 Display;letter-spacing:-.051em}
 @media(prefers-reduced-motion:reduce){.requests p{transition:none}}
 .promptFoot{margin-top:22px;gap:12px}
 [data-copy-manual]{display:block;width:100%;margin-top:1rem;padding:12px;font:inherit;border:1px solid var(--line);border-radius:12px;resize:vertical}
+[data-copy-example]:not([data-copied]) svg+svg,[data-copy-example][data-copied] svg:first-child{display:none}
+[data-copy-example][data-copied]{color:var(--green);text-decoration:none}
+.copy-next{margin-top:14px;border-top:1px solid var(--line);padding-top:14px;font-size:15px;color:var(--text)}
+.copy-next strong,.copy-next a{color:var(--ink);font-weight:620}
+.copy-next a{text-decoration:underline;text-underline-offset:3px}
 .light{color:#575648;gap:8px;font-size:14px;font-weight:580;padding:10px 0;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#bbbcb4}
 .light:is(:hover,:focus-visible){color:var(--ink);text-decoration-color:currentColor}
 .flight{width:220px;height:94px;display:block;margin:0 auto 14px;overflow:visible}

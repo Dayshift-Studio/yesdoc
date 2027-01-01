@@ -60,31 +60,46 @@ function mountCard() {
   const requests = $(".requests").children;
   const copy = $("[data-copy-example]");
   const fallback = $("[data-copy-manual]");
+  const nextStep = $("#copy-next");
+  const originalIcon = copy?.querySelector("svg");
+  let copyAttempt = 0;
+  function resetCopy() {
+    if (!copy) return;
+    ++copyAttempt;
+    copy.querySelector("span").textContent = "Copy example";
+    copy.removeAttribute("data-copied");
+    copy.removeAttribute("aria-describedby");
+    fallback.hidden = nextStep.hidden = true;
+    fallback.value = "";
+  }
   if (copy) {
-    let copyTimer;
     copy.hidden = false;
+    originalIcon.insertAdjacentHTML("afterend", icon("check", 16));
     copy.addEventListener("click", async () => {
       rotating = false;
       schedule();
-      const selected = example;
-      const label = copy.querySelector("span");
-      const prompt = "Preview this example in YesDoc. Don’t save or send it.\n\n" + selected.request;
+      const attempt = ++copyAttempt;
+      const prompt = "Preview this fictional CAD quote with YesDoc. Use example.test addresses. Don’t save or send it.\n\n" + example.request;
+      let copied = false;
       try {
         await navigator.clipboard.writeText(prompt);
-        if (selected !== example) return;
-        fallback.hidden = true;
-        label.textContent = "Copied";
+        copied = true;
       } catch {
-        if (selected !== example) return;
-        // Some browsers block the clipboard. Let the visitor copy the same
-        // preview-only prompt by hand without opening a chat for them.
-        fallback.value = prompt;
-        fallback.hidden = false;
-        fallback.select();
-        label.textContent = "Selected";
+        // A blocked clipboard still allows a manual copy of the same sample.
       }
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => { label.textContent = "Copy example"; }, 2400);
+      // Changing examples or opening the demo cancels an in-flight hint.
+      if (attempt !== copyAttempt) return;
+      fallback.hidden = copied;
+      nextStep.hidden = false;
+      nextStep.querySelector("[data-manual-step]").hidden = copied;
+      copy.querySelector("span").textContent = copied ? "Copied" : "Selected";
+      copy.toggleAttribute("data-copied", copied);
+      copy.setAttribute("aria-describedby", "copy-next");
+      if (!copied) {
+        fallback.value = prompt;
+        fallback.focus({ preventScroll: true });
+        fallback.select();
+      }
     });
   }
   const gateAsk = $(".gateAsk");
@@ -104,10 +119,7 @@ function mountCard() {
     }
   }
   function selectExample(i) {
-    if (copy) {
-      copy.querySelector("span").textContent = "Copy example";
-      fallback.hidden = true;
-    }
+    resetCopy();
     index = i;
     example = sample.cases[i];
     current = example.choices.plus0;
@@ -220,7 +232,7 @@ function mountCard() {
     const show = allowed && notesWanted;
     hints.hidden = !allowed;
     $(".promptFoot .light").hidden = allowed;
-    if (allowed && fallback) fallback.hidden = true;
+    if (allowed) resetCopy();
     hints.setAttribute("aria-expanded", String(show));
     gateAsk.hidden = example.slug !== "fence" || gate !== "standard";
     panel.style.setProperty("--notes-y", tray.offsetTop + 18 + "px");
@@ -426,6 +438,7 @@ function mountCard() {
   }
   listen(trigger, "click", () => {
     expanded = !expanded;
+    resetCopy();
     continueLater();
     rotating = false;
     schedule();
