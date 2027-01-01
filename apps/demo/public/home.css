@@ -40,6 +40,12 @@ h1{font:705 min(5.55vw,79px)/1.04 Display;letter-spacing:-.051em}
 .chat{max-width:940px;padding:12px 0 58px}
 .chat h1{font-size:clamp(56px,6vw,92px);line-height:1.015}
 .chat .lead{max-width:31em;margin:22px auto 35px;text-wrap:balance}
+.chat:has(.chat-actions) .lead{margin-bottom:22px}
+.chat-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 24px;margin:0 auto 32px}
+.chat-actions .action{gap:10px;font-size:16px;padding:13px 22px}
+.chat-actions .agent-mark path{fill:currentColor}
+.chat-actions a:not(.action){display:inline-flex;align-items:center;gap:6px;font-size:15px;font-weight:580;padding:12px 0}
+.chat-actions a:not(.action):hover{text-decoration:underline;text-underline-offset:4px}
 .composer{width:min(96%,650px);margin:auto;text-align:left;background:#fff;padding:24px;border:1px solid #d6d7d1;border-radius:24px;box-shadow:0 14px 36px -12px #39393024,0 2px 6px #3939300b}
 .composer p{font-size:clamp(18px,1.52vw,22px);line-height:1.5;letter-spacing:-.012em}
 .examples{display:flex;gap:clamp(12px,2.2vw,24px);align-items:center;margin:-8px 0 15px;border-bottom:1px solid var(--line)}
@@ -57,6 +63,7 @@ h1{font:705 min(5.55vw,79px)/1.04 Display;letter-spacing:-.051em}
 }
 @media(prefers-reduced-motion:reduce){.requests p{transition:none}}
 .promptFoot{margin-top:22px;gap:12px}
+[data-copy-manual]{display:block;width:100%;margin-top:1rem;padding:12px;font:inherit;border:1px solid var(--line);border-radius:12px;resize:vertical}
 .light{color:#575648;gap:8px;font-size:14px;font-weight:580;padding:10px 0;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#bbbcb4}
 .light:is(:hover,:focus-visible){color:var(--ink);text-decoration-color:currentColor}
 .flight{width:220px;height:94px;display:block;margin:0 auto 14px;overflow:visible}
@@ -137,6 +144,8 @@ body main{display:block}
  .chat .flight{height:70px;margin-bottom:12px}
  .chat h1{font-size:min(5.35vw,70px)}
  .chat .lead{margin:18px auto 25px}
+ .chat:has(.chat-actions) .lead{margin-bottom:16px}
+ .chat-actions{margin-bottom:24px}
  .composer{padding:20px 24px}
  .promptFoot{margin-top:14px}
  .chat{padding:10px 0 32px}
@@ -164,6 +173,9 @@ h1{font-size:clamp(42px,9.9vw,69px)}
 }
 @media(max-width:520px){
 .chat .composer{width:calc(100vw - 36px)}
+.chat-actions{gap:4px 16px;margin-bottom:26px}
+.chat-actions .action{gap:7px;font-size:15px;padding:12px 16px}
+.chat-actions a:not(.action){font-size:14px}
 .unfold{margin-inline:-12px}
 .widgetBody iframe{border-radius:12px}
 .split{gap:36px;padding:20px 0 55px}
@@ -187,6 +199,13 @@ h1{font-size:10.5vw}
 .promptFoot .light svg,.pen svg{display:none}
 }
 @media(max-width:370px){
+.chat-actions{gap:4px 12px}
+.chat-actions .action{padding-inline:13px}
+.chat-actions a:not(.action){font-size:13px}
+.chat-actions a:not(.action) svg{display:none}
+.chat .composer{padding:18px 16px}
+.composer .requests p{font-size:16px}
+.promptFoot .action{gap:6px}
 .promptFoot .light{font-size:12px}
 .promptFoot .hintBtn svg{display:none}
 .promptFoot .hintBtn{font-size:12px}

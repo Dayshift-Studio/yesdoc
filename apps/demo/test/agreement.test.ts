@@ -388,7 +388,8 @@ test("Form Studio restores the correct filename and PDF after undoing a same-cli
   await preview("First.pdf", first, () => page.getByRole("button", { name: "Undo" }).click());
   await preview("Updated.pdf", updated, replace);
   const paper = revision.getPage(0).getCropBox();
-  const ratio = await page.locator(".fe-sheet canvas").first().evaluate((c: HTMLCanvasElement) => c.width / c.height);
+  // The unrotated second page can finish first. Wait for the canvas on page one.
+  const ratio = await page.locator(".fe-sheet").first().locator("canvas").evaluate((c: HTMLCanvasElement) => c.width / c.height);
   assert.ok(Math.abs(ratio - paper.height / paper.width) < 0.01, "a turned page is laid out the way it reads");
   assert.match([await swap.innerText(), await swap.getAttribute("title")].join(" "), /same client/i);
   assert.equal(studio.sends(), 0);
@@ -1612,8 +1613,13 @@ test("in a browser, a card that cannot reach the server says so instead of sitti
     (document.getElementById("app") as HTMLIFrameElement).srcdoc = html;
   }, { first, html: AGREEMENT_HTML });
   const app = page.frameLocator("#app");
-  await app.locator('input[name="on.album"]').check();
+  // A fast rejection redraws the original checkbox before check() can verify
+  // its transient state. Click once and check the restored choice instead.
+  const album = app.locator('input[name="on.album"]');
+  assert.equal(await album.isChecked(), false);
+  await album.click();
   await app.getByText("Tool calls from this app are not allowed. Try again, or open the page.").waitFor();
+  assert.equal(await album.isChecked(), false);
   assert.equal(await app.getByRole("button", { name: "Open the page instead" }).count(), 1);
 });
 

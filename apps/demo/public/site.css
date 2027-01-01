@@ -507,6 +507,9 @@ mark.hl.blue { background: none; border-bottom: 2px dotted rgb(47 69 200 / .5); 
 .section .ctas { font-size: 16px; font-weight: 575; }
 .section .ctas .cta { background: #ffe254; }
 .section .ctas .cta:hover { background: #ffdb28; }
+.ctas .cta.launch-chatgpt { display: inline-flex; align-items: center; gap: 10px; background: var(--ink); color: white; }
+.ctas .cta.launch-chatgpt:hover { background: #383932; }
+.launch-chatgpt .agent-mark path { fill: currentColor; }
 .section .lede p.address-line { margin: 24px 0 0; font-size: 14px; overflow-wrap: anywhere; }
 .section.try { background: #f8f7f1; }
 .section.try h2,.section.try p.lede { text-align: center; }

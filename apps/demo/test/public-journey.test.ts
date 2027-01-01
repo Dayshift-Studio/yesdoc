@@ -6,9 +6,35 @@ import { SAMPLE_PDF_URL } from "../src/sample-proof.ts";
 import { sitePage } from "../src/site.ts";
 import { privacyPage, supportPage, termsPage, trustPage } from "../src/legal.ts";
 import { pilotContent } from "../src/pilot.ts";
-import { connectAssistant, signIn, proposedPage } from "../src/views.ts";
+import { connectAssistant, connectPage, signIn, proposedPage } from "../src/views.ts";
 
 const facts = { publicUrl: "https://yesdoc.app", openSend: true, connector: true, pilot: true, demo: false };
+
+test("only the hosted OAuth service offers the published ChatGPT app", () => {
+  const hosted = { ...facts, connectorUrl: "https://yesdoc.dev", setup: true };
+  const listing = "https://chatgpt.com/plugins/plugin_asdk_app_6b25b26e09e481919211e163e5e2d0a0?search=yesdoc";
+  for (const page of [sitePage(hosted), sitePage(hosted, "/ai"), sitePage(hosted, "/photographers"), supportPage(hosted, {})]) {
+    assert.ok(page.includes(`href="${listing}" target="_blank" rel="noopener noreferrer"`));
+    assert.ok(page.includes('href="/connect"'));
+    assert.ok(!page.includes('href="https://chatgpt.com/plugins"'));
+  }
+  for (const override of [
+    { publicUrl: "https://other.example" }, { connectorUrl: "https://yesdoc.dev.example" },
+    { demo: true }, { connector: false }, { setup: false },
+  ]) {
+    const site = { ...hosted, ...override };
+    assert.doesNotMatch(sitePage(site) + sitePage(site, "/ai") + supportPage(site, {}), /chatgpt\.com\/plugins/);
+  }
+  const own = connectPage({ email: "user@example.test", address: "https://other.example/mcp", publicUrl: "https://other.example", routine: "" }).text;
+  const chat = own.split('data-provider="chatgpt"')[1]!.split("</details>")[0]!;
+  assert.ok(chat.includes("https://other.example/mcp"));
+  assert.doesNotMatch(chat, /chatgpt\.com\/plugins/);
+  const setup = { byEmail: true, chatGPTListing: true, then: "/connect" };
+  assert.ok(signIn(setup).text.includes(listing));
+  for (const options of [
+    { then: "/business" }, { sentTo: "user@example.test" }, { connecting: { name: "Claude", consent: "grant" } },
+  ]) assert.ok(!signIn({ ...setup, ...options }).text.includes(listing));
+});
 
 test("assistant access and the full email audience are visible before approval", () => {
   const options = { name: "Helper", backTo: "example.test", fields: [] };

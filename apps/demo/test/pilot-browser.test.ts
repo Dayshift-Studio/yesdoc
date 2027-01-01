@@ -10,10 +10,11 @@ import test from "node:test";
 import { contrast, fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore } from "@yesdoc/core";
 import { memoryAccounts } from "../src/accounts.ts";
 import { createApp } from "../src/app.ts";
+import { sampleDoc } from "../src/draft-form.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryOAuth } from "../src/oauth.ts";
 
-async function openSite(t: import("node:test").TestContext, splitOrigins = false) {
+async function openSite(t: import("node:test").TestContext, origins: "local" | "split" | "hosted" = "local") {
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -32,11 +33,12 @@ async function openSite(t: import("node:test").TestContext, splitOrigins = false
   t.after(() => server.close());
   const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
   const counts = { bytes: 2123456789, fileBytes: 1800000000, agreements: 7800, changes: 421, receipts: 255, interim: 270, invoices: 120, paid: 150 };
-  const connectorUrl = splitOrigins ? base.replace("127.0.0.1", "localhost") : base;
+  const connectorUrl = origins === "split" ? base.replace("127.0.0.1", "localhost") : base;
   const app = createApp({
-    connectorUrl,
+    connectorUrl: origins === "hosted" ? "https://yesdoc.dev" : connectorUrl,
+    publicUrl: origins === "hosted" ? "https://yesdoc.app" : base,
     usage: async () => ({ totals: counts, month: counts, first: "2026-12-12", pdfStorage: true }),
-    service, store, publicUrl: base, docs: memoryDocIndex(), businessKey: "pilot-local-only-test",
+    service, store, docs: memoryDocIndex(), businessKey: "pilot-local-only-test",
     pilot: true, accounts: memoryAccounts(), oauth: memoryOAuth(), demo: false, links: { mailer, from },
   });
   const browser = await chromium.launch();
@@ -52,8 +54,84 @@ async function openSite(t: import("node:test").TestContext, splitOrigins = false
   return { page, base, connectorUrl, fits, mailer, service };
 }
 
+test("the ChatGPT listing gets no agreement, private review link, prompt or referrer", async t => {
+  const site = await openSite(t, "hosted");
+  if (!site) return;
+  const { page, base, fits, mailer, service } = site;
+  const listing = "https://chatgpt.com/plugins/plugin_asdk_app_6b25b26e09e481919211e163e5e2d0a0?search=yesdoc";
+  // All network traffic stays local. Intercept even the very first request in new tabs.
+  const visits: string[] = [];
+  await page.context().route("**/*", (route: any) => {
+    visits.push(route.request().url());
+    return route.fulfill({ contentType: "text/html", body: "<title>Listing</title>" });
+  });
+  async function checkLink(link: any) {
+    assert.equal(await link.getAttribute("href"), listing);
+    const [popup] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+    await popup.waitForLoadState();
+    assert.equal(popup.url(), listing);
+    assert.ok(await popup.evaluate(() => !window.opener && !document.referrer));
+    await popup.close();
+  }
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async (text: string) => { document.body.dataset.copied = text; },
+    } });
+  });
+  await page.goto(base + "/?source=private-test");
+  const launch = page.getByRole("link", { name: "Open in ChatGPT" });
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await fits();
+    assert.ok((await launch.boundingBox()).y < 600);
+  }
+  const copy = page.locator("[data-copy-example]");
+  await copy.click();
+  await page.getByText("Copied", { exact: true }).waitFor();
+  const prompt = await page.locator("body").getAttribute("data-copied");
+  assert.ok(prompt.includes("Don’t save or send it.") && prompt.includes("Quote Erin"));
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("Clipboard blocked"); }; });
+  await copy.click();
+  const fallback = page.getByLabel("Copy the example prompt");
+  await fallback.waitFor();
+  assert.equal(await fallback.inputValue(), prompt);
+  await checkLink(launch);
+  const { docId } = await service.create(sampleDoc("2026-12-01"));
+  await page.goto(base + "/d/" + docId);
+  await page.getByLabel("More review options").click();
+  await page.getByRole("button", { name: "Get a private link" }).click();
+  await page.locator('input[value*="/notes/"]').waitFor({ state: "attached" });
+  await page.getByLabel("More review options").click();
+  const review = await page.getByLabel("Open agreement link in ChatGPT").getAttribute("href");
+  assert.equal(new URL(review).searchParams.get("q"), "https://yesdoc.app/d/" + docId);
+  await checkLink(page.getByRole("link", { name: "Get YesDoc for ChatGPT" }));
+  assert.deepEqual(visits, [listing, listing]);
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("hosted setup keeps the chosen example through email sign-in and links to the same listing", async t => {
+  const site = await openSite(t, "hosted");
+  if (!site) return;
+  const { page, base, fits, mailer } = site;
+  const next = "/connect?example=renovation-quote";
+  await page.goto(base + next);
+  const link = page.getByRole("link", { name: "Open in ChatGPT" });
+  const listing = await link.getAttribute("href");
+  assert.match(listing, /^https:\/\/chatgpt\.com\/plugins\/plugin_asdk_app_/);
+  await page.locator("input[name=email]").first().fill("buyer@example.test");
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  await page.locator("[data-code]").waitFor();
+  assert.equal(await link.count(), 0);
+  await page.locator("[data-code]").fill(mailer.sent.at(-1)!.subject.slice(0, 6));
+  await page.waitForURL(base + next);
+  await page.locator('[data-provider="chatgpt"] summary').click();
+  assert.equal(await link.getAttribute("href"), listing);
+  assert.match(await page.locator(".say-this").first().inputValue(), /renovation-quote\.json/);
+  await fits();
+});
+
 test("two origins, one account: a second assistant opens the original draft and sends one invite", async t => {
-  const site = await openSite(t, true);
+  const site = await openSite(t, "split");
   if (!site) return;
   const { page, base, connectorUrl, mailer, fits } = site;
   const redirect = "https://assistant.example/callback";

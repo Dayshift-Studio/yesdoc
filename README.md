@@ -7,7 +7,7 @@ YesDoc is agent-first on both sides of an agreement. You draft with your AI. The
 
 Signers can also review and sign in a browser without an agent or a YesDoc account. The same link keeps track of approved changes and payments. Both sides can download a sealed PDF of each signed version.
 
-[Connect your AI](https://yesdoc.app/connect) · [Try the recipient view](https://yesdoc.app/ai#client-example) · [How YesDoc works](docs/product.md) · [Signing and verification](https://yesdoc.app/trust) · [Pricing](https://yesdoc.app/pricing)
+[Open in ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b25b26e09e481919211e163e5e2d0a0?search=yesdoc) · [Other assistants](https://yesdoc.app/connect) · [Try the recipient view](https://yesdoc.app/ai#client-example) · [How YesDoc works](docs/product.md) · [Signing and verification](https://yesdoc.app/trust) · [Pricing](https://yesdoc.app/pricing)
 
 ## Free pilot on yesdoc.app
 

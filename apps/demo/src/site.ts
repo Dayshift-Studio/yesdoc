@@ -1,4 +1,5 @@
 // Public pages share the host's capabilities. Examples use synthetic data only.
+import { chatGPTLink, hasChatGPTListing } from "./chatgpt.ts";
 import { SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { html, Html } from "./html.ts";
 import { pilotHref, shareImage, siteAsset as asset, siteFooter, siteHeader } from "./navigation.ts";
@@ -34,14 +35,20 @@ function tourSection(host: string): Html {
   </div>`;
 }
 
-function chatSection({ setup, connector, publicUrl, connectorUrl = publicUrl, openSend }: SiteFacts): Html {
+function chatSection(facts: SiteFacts): Html {
+  const { setup, connector, publicUrl, connectorUrl = publicUrl, openSend } = facts;
   return html`<section class="section chat" id="assistant">
     <div class="wrap split">
       <div class="lede">
         <h1>${pages["/ai"][0]}</h1>
         <p>Tell your AI what to offer. Check the draft, try the options and confirm who gets the link before you send it.</p>
         <p>Your client can ask their own AI to compare offers and flag terms that matter to them. They choose what to share and sign for themselves.</p>
-        <div class="ctas">${setup ? html`<a class="cta" href="/connect">Connect your AI</a> <a href="#client-example">Try the client view</a>` : html`<a class="cta" href="#client-example">Try the client view</a>`}${openSend && !setup ? html`<a href="#start">Get the prompt</a>` : ""}</div>
+        <div class="ctas">
+          ${hasChatGPTListing(facts) ? html`${chatGPTLink("Open in ChatGPT", "cta launch-chatgpt")} <a href="/connect">Other assistants</a>`
+            : setup ? html`<a class="cta" href="/connect">Connect your AI</a>` : ""}
+          <a class="${setup ? "" : "cta"}" href="#client-example">Try the client view</a>
+          ${openSend && !setup ? html`<a href="#start">Get the prompt</a>` : ""}
+        </div>
         ${connector && !setup ? html`<p class="address-line">Connect YesDoc in your chat to send and review agreements.
           <span><code data-copy-source>${connectorUrl}/mcp</code><button type="button" data-copy hidden>Copy address</button></span></p>` : ""}
       </div>
@@ -195,11 +202,16 @@ Content-Type: application/json
   </section>`;
 }
 
-function startSection({ publicUrl, openSend, demo, setup }: SiteFacts): Html {
+function startSection(facts: SiteFacts): Html {
+  const { publicUrl, openSend, demo, setup } = facts;
   if (setup) return html`<section class="section start" id="start"><div class="wrap">
     <h2>Draft your first agreement.</h2>
     <p>Connect once with your YesDoc email. Use that same account to send agreements and review the ones you receive.</p>
-    <div class="ctas"><a class="cta" href="/connect">Connect your AI</a> <a href="/business/build">Draft in your browser</a></div>
+    <div class="ctas">
+      ${hasChatGPTListing(facts) ? html`${chatGPTLink("Open in ChatGPT", "cta launch-chatgpt")} <a href="/connect">Other assistants</a>`
+        : html`<a class="cta" href="/connect">Connect your AI</a>`}
+      <a href="/business/build">Draft in your browser</a>
+    </div>
     ${openSend ? html`<p class="or"><a href="/try?example=fence">Try a sample in your own inbox</a></p>` : ""}
   </div></section>`;
   const prompt = `Read ${publicUrl}/llms.txt, then make me a short test agreement with yesdoc for the kind of work I do, and send it to my own email so I can sign it myself. Ask me what you need first.`;
@@ -378,20 +390,30 @@ function pricingPage({ pilot, demo }: SiteFacts) {
 
 function mainPage(facts: SiteFacts, path: string, heading: Html, lead: string, first: number): Html {
   const sample = homeExamples();
+  const hosted = hasChatGPTListing(facts);
   return html`
 <div class="opening" id="try" data-first="${first}" ${path === "/" ? "" : "data-fixed"}><section class="chat center">
    <svg class="flight" viewBox="0 0 220 94" fill="none" aria-hidden="true"><path d="M-24 60C17 100 94 78 88 51 82 27 46 50 66 71S128 65 153 42" stroke="#7e8079" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="5 6"/><g stroke="#181918" stroke-linejoin="round" stroke-width="2"><path d="M124 26 213 4 175 72l-15-22-13 10 3-20Z" fill="#ffe256"/><path d="M150 40 213 4l-53 46-13 10Z" fill="#fff5be"/><path d="m147 60 10-15 3 5Z" fill="#1e1f1b"/></g></svg>
    <h1>${heading}</h1>
    <p class="lead">${lead}</p>
+   ${hosted ? html`<div class="chat-actions">
+     ${chatGPTLink("Open in ChatGPT", "action dark")}
+     <a href="/connect">Other assistants ${arrow}</a>
+   </div>` : ""}
    <div class="composer" data-demo>
      <div class="examples" role="group" aria-label="Open a sample contract">
        ${sample.cases.map((item, i) => html`<button data-example="${i}" aria-pressed="${String(i === first)}">${item.label}</button>`)}
        <button class="rotation" aria-label="Pause examples"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
      </div>
      <div class="requests">${sample.cases.map((item, i) => html`<p class="${i === first ? "active" : ""}">“${item.request}”</p>`)}</div>
-     <noscript><p><a href="/guides">Read example agreements</a></p></noscript><div class="promptFoot"><a class="light" href="${facts.setup ? "/connect" : "/ai"}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> ${facts.setup ? "Connect your AI" : "Use your AI"}</a>
+     <noscript><p><a href="/guides">Read example agreements</a></p></noscript><div class="promptFoot">
+       ${hosted ? html`<button type="button" class="light" data-copy-example hidden>
+         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/></svg>
+         <span aria-live="polite">Copy example</span>
+       </button>` : html`<a class="light" href="${facts.setup ? "/connect" : "/ai"}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> ${facts.setup ? "Connect your AI" : "Use your AI"}</a>`}
        <button class="hintBtn" hidden aria-controls="agentNotes" aria-expanded="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Client’s AI notes</button>
        <button class="action" data-do="preview" aria-expanded="false" aria-controls="inline"><span>Preview contract</span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></div>
+     ${hosted ? html`<textarea data-copy-manual hidden readonly rows="4" aria-label="Copy the example prompt"></textarea>` : ""}
      <aside class="assistant" id="agentNotes" aria-label="Private notes from your assistant" inert>
        <h3><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5c.5 6 2 7.5 8 8-6 .5-7.5 2-8 8-.5-6-2-7.5-8-8 6-.5 7.5-2 8-8ZM19 2v6M16 5h6"/></svg> Your assistant<button aria-label="Close notes"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></h3>
        <div class="privacy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg> <span></span></div>
@@ -464,7 +486,7 @@ export function sitePage(facts: SiteFacts, path = "/", signup?: PilotScreen): st
     : pricing || signup ? lead : lead + " Both sides keep a sealed PDF.";
   const host = new URL(facts.publicUrl).host;
   function content(): Html {
-    if (signup) return pilotContent(signup);
+    if (signup) return pilotContent(signup, hasChatGPTListing(facts));
     if (pricing) return pricingPage(facts);
     if (path === "/pdf") return formsSection(facts);
     if (path === "/developers") return agentsSection(facts);

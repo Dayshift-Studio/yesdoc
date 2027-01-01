@@ -58,6 +58,35 @@ function mountCard() {
     examples = $(".examples");
   const buttons = examples.querySelectorAll("[data-example]");
   const requests = $(".requests").children;
+  const copy = $("[data-copy-example]");
+  const fallback = $("[data-copy-manual]");
+  if (copy) {
+    let copyTimer;
+    copy.hidden = false;
+    copy.addEventListener("click", async () => {
+      rotating = false;
+      schedule();
+      const selected = example;
+      const label = copy.querySelector("span");
+      const prompt = "Preview this example in YesDoc. Don’t save or send it.\n\n" + selected.request;
+      try {
+        await navigator.clipboard.writeText(prompt);
+        if (selected !== example) return;
+        fallback.hidden = true;
+        label.textContent = "Copied";
+      } catch {
+        if (selected !== example) return;
+        // Some browsers block the clipboard. Let the visitor copy the same
+        // preview-only prompt by hand without opening a chat for them.
+        fallback.value = prompt;
+        fallback.hidden = false;
+        fallback.select();
+        label.textContent = "Selected";
+      }
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => { label.textContent = "Copy example"; }, 2400);
+    });
+  }
   const gateAsk = $(".gateAsk");
   let rotating = !still.matches && !opening.hasAttribute("data-fixed"),
     timer,
@@ -75,6 +104,10 @@ function mountCard() {
     }
   }
   function selectExample(i) {
+    if (copy) {
+      copy.querySelector("span").textContent = "Copy example";
+      fallback.hidden = true;
+    }
     index = i;
     example = sample.cases[i];
     current = example.choices.plus0;
@@ -187,6 +220,7 @@ function mountCard() {
     const show = allowed && notesWanted;
     hints.hidden = !allowed;
     $(".promptFoot .light").hidden = allowed;
+    if (allowed && fallback) fallback.hidden = true;
     hints.setAttribute("aria-expanded", String(show));
     gateAsk.hidden = example.slug !== "fence" || gate !== "standard";
     panel.style.setProperty("--notes-y", tray.offsetTop + 18 + "px");

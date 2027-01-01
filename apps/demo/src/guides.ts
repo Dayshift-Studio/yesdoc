@@ -8,6 +8,7 @@
 import type { DocInput } from "@yesdoc/core";
 
 import type { Example } from "./examples.ts";
+import { chatGPTLink, CHATGPT_LISTING, hasChatGPTListing } from "./chatgpt.ts";
 import { html, Html } from "./html.ts";
 import { shareImage, siteAsset, siteFooter, siteHeader } from "./navigation.ts";
 import { publicPages, type SiteFacts } from "./site.ts";
@@ -59,9 +60,12 @@ export function asks(doc: DocInput): string[] {
   return out;
 }
 
-function shared({ setup, publicUrl, connectorUrl = publicUrl, openSend, connector, demo }: SiteFacts, reader: string, slug: string): Pick<Guide, "steps" | "faq"> {
+function shared(facts: SiteFacts, reader: string, slug: string): Pick<Guide, "steps" | "faq"> {
+  const { setup, publicUrl, connectorUrl = publicUrl, openSend, connector, demo } = facts;
   const steps = setup ? [
-    `Connect your AI at ${publicUrl}/connect?example=${slug} using your YesDoc email. If you already have YesDoc, select it in your chat.`,
+    hasChatGPTListing(facts)
+      ? `In ChatGPT, connect YesDoc, then type @ and select YesDoc in a new chat. For other assistants, visit ${publicUrl}/connect?example=${slug}.`
+      : `Connect your AI at ${publicUrl}/connect?example=${slug} using your YesDoc email. If you already have YesDoc, select it in your chat.`,
     "Describe the work and price. Review the saved draft, recipients and total before approving the send.",
   ] : openSend
     ? [
@@ -165,11 +169,12 @@ export function guides(facts: SiteFacts, examples: Example[]): Guide[] {
 }
 
 /** The guide as markdown, for an assistant to read. */
-export function guideMd({ publicUrl }: SiteFacts, guide: Guide): string {
+export function guideMd(facts: SiteFacts, guide: Guide): string {
+  const { publicUrl } = facts;
   return `# ${guide.title}
 
 ${guide.answer}
-
+${hasChatGPTListing(facts) ? `\n[Open in ChatGPT](${CHATGPT_LISTING})\n` : ""}
 ## What the other person does on the page
 
 ${guide.example ? `These come from the example "${guide.example.title}" (${guide.example.url}), sent by the made-up business ${guide.example.from}.\n\n` : ""}${guide.asks.map((ask) => `- ${ask}`).join("\n")}
@@ -256,7 +261,11 @@ export function guidePage(facts: SiteFacts, guide: Guide): string {
     body: html`<p class="crumb"><a href="/guides">Guides</a></p>
 <h1>${guide.title}</h1>
 <p class="answer">${guide.answer}</p>
-${facts.setup ? html`<p><a class="cta" href="/connect?example=${guide.slug}">Connect your AI</a> · <a href="/business/build">Draft in your browser</a></p>` : ""}
+${hasChatGPTListing(facts) ? html`<div class="ctas">
+  ${chatGPTLink("Open in ChatGPT", "cta launch-chatgpt")}
+  <a href="/connect?example=${guide.slug}">Other assistants</a>
+  <a href="/business/build">Draft in your browser</a>
+</div>` : facts.setup ? html`<p><a class="cta" href="/connect?example=${guide.slug}">Connect your AI</a> · <a href="/business/build">Draft in your browser</a></p>` : ""}
 <h2>What they do on the page</h2>
 ${
   guide.example

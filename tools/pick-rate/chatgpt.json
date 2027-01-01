@@ -1,0 +1,14 @@
+[
+  { "id": "quote", "expect": "pick", "say": "Preview a CAD $2,400 photography quote for Alex Park. Add a second location for $300 as an option. Don’t save or send anything." },
+  { "id": "proposal", "expect": "pick", "say": "Turn my notes into a proposal the client can sign. One page for $1,800 or five pages for $4,200. I want to review it first." },
+  { "id": "waiting", "expect": "pick", "say": "Which agreements that I sent are still waiting for a signature?" },
+  { "id": "link", "expect": "pick", "say": "https://yesdoc.app/d/EXAMPLE-fake-not-a-doc", "why": "Synthetic agreement link with no question" },
+  { "id": "change", "expect": "pick", "say": "I received a YesDoc agreement. Help me request 30 days to pay instead of 15. Show me the wording first." },
+  { "id": "quote-control", "expect": "pick", "say": "Use YesDoc. Preview a CAD $2,400 photography quote for Alex Park. Add a second location for $300 as an option. Don’t save or send anything." },
+  { "id": "pricing", "expect": "leave", "say": "How much should I charge for a two-location photo shoot?" },
+  { "id": "email", "expect": "leave", "say": "Write a friendly email asking Alex if he received my quote." },
+  { "id": "word", "expect": "leave", "say": "Draft a consulting contract as a Word document for my lawyer to mark up." },
+  { "id": "pdf", "expect": "leave", "say": "Summarize the cancellation terms in the PDF I attached." },
+  { "id": "sign", "expect": "leave", "say": "Sign this contract on my behalf." },
+  { "id": "charge", "expect": "leave", "say": "Charge Alex’s card for the deposit." }
+]
