@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { LogConflict, nextLine, type LogLine, type Mailer, type Store } from "@yesdoc/core";
 import { GUEST, normalEmail, type Account, type Accounts } from "./accounts.ts";
+import { chatGPTLink } from "./chatgpt.ts";
 import { html, when } from "./html.ts";
 
 // Outside the document ID alphabet. This register never enters agreement
@@ -208,7 +209,7 @@ export type PilotScreen = {
   assistantSetup?: boolean;
 };
 
-export function pilotContent({ plan, full, error, email, sentTo, joined, start, assistantSetup }: PilotScreen) {
+export function pilotContent({ plan, full, error, email, sentTo, joined, start, assistantSetup }: PilotScreen, chatGPTListing = false) {
   const query = new URLSearchParams();
   if (plan !== "general") query.set("plan", plan);
   if (start) query.set("start", start);
@@ -229,8 +230,8 @@ export function pilotContent({ plan, full, error, email, sentTo, joined, start, 
   return html`<section class="pilot" aria-labelledby="pilot-title">
     <h1 id="pilot-title">${heading}</h1><p class="lead">${detail}</p>
     ${joined ? html`<a class="action" href="${href}">${action} <span aria-hidden="true">→</span></a>
-      ${start
-        ? html`<p class="pilotFine"><a href="${assistantSetup ? "/connect" : "/business/build"}">${assistantSetup ? "Connect your AI" : "Start another way"}</a></p>`
+      ${chatGPTListing ? html`<p class="pilotFine">${chatGPTLink()} · <a href="/connect">Other assistants</a></p>`
+        : start ? html`<p class="pilotFine"><a href="${assistantSetup ? "/connect" : "/business/build"}">${assistantSetup ? "Connect your AI" : "Start another way"}</a></p>`
         : assistantSetup ? html`<p class="pilotFine"><a href="/connect">Connect your AI</a></p>` : ""}` : html`
       <form method="post" action="${path}">
         ${error ? html`<p class="pilotError" role="alert">${error}</p>` : ""}

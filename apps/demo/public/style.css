@@ -144,6 +144,11 @@ body.reader, body.biz .preview, body.biz .item.left-off { --faint: #686c77; }
 .entry .field input.code-box { font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: .2em; text-align: center; }
 .entry .entry-action { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 3.375rem; padding: .8rem 1rem; background: #ffe254; color: var(--ink); border: none; border-radius: 2rem; text-align: center; text-decoration: none; font: 680 1.0625rem/1.2 var(--sans); }
 .entry .entry-action:hover { background: #ffdb28; }
+.entry .launch-chatgpt, .button.launch-chatgpt { display: inline-flex; justify-content: center; align-items: center; gap: .6rem; background: var(--ink); color: white; }
+.entry .launch-chatgpt:hover, .button.launch-chatgpt:hover { background: #383932; }
+.launch-chatgpt .agent-mark path { fill: currentColor; }
+.connect-divider { display: flex; gap: .75rem; align-items: center; color: var(--soft); margin: 1.4rem 0; font-size: .9rem; }
+.connect-divider::before, .connect-divider::after { content: ""; height: 1px; flex: 1; background: var(--line); }
 .entry .code-options { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .25rem; margin-top: 1.1rem; }
 .entry .code-options :is(button,a) { padding: .35rem 0; border: 0; background: none; font: 570 .9375rem var(--sans); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .entry-extra { width: min(100%, 26rem); margin: 1.4rem auto 0; text-wrap: balance; color: var(--soft); font-size: .9375rem; text-align: center; }

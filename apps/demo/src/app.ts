@@ -130,6 +130,7 @@ import { dueAfter, nextDue, REMIND_DAYS, REMIND_TIMES, remindersFit, remindersSa
 import type { WaitingSend, WaitingSends } from "./sends.ts";
 import { guideMd, guidePage, guides, guidesIndex, sitemapXml } from "./guides.ts";
 import { sampleCard, sampleForSelf } from "./home-examples.ts";
+import { hasChatGPTListing } from "./chatgpt.ts";
 import { publicPages, sitePage } from "./site.ts";
 import { accountSignup, interest, joinPilot, notifyFounder, pilotEntries, pilotReport, pilotStart, PILOT_LIMIT, retryFounder } from "./pilot.ts";
 import { usagePage, type Activity } from "./usage.ts";
@@ -623,6 +624,8 @@ export function createApp(options: AppOptions) {
   }
   const oauth = options.oauth ? createOAuth({ store: options.oauth, accounts: options.accounts, publicUrl: connectorUrl, now }) : undefined;
   const connectorOn = Boolean(options.connectorKey || oauth);
+  const connection = { publicUrl, connectorUrl, setup: Boolean(oauth), connector: connectorOn, demo: options.demo };
+  const chatGPTListing = hasChatGPTListing(connection);
   /** Demo codes waiting to be shown once the page reloads. Demo mode only. */
   const demoCodes = new Map<string, { code: string; until: number }>();
   type SignSaid = { error?: string; info?: string; challengeId?: string; expiredCode?: boolean; typedName?: string; mark?: string; fields?: Record<string, string | boolean>; forget?: boolean; confirmName?: boolean };
@@ -2340,7 +2343,7 @@ export function createApp(options: AppOptions) {
       };
     // Someone signed in who isn't a signer (the sender, say) is offered no AI of their own here.
     if (!oauth || (signedIn && !me)) return base;
-    return { ...base, connect: `/connect?doc=${docId}` };
+    return { ...base, chatGPTListing, connect: `/connect?doc=${docId}` };
   }
   /** The part an id names, or the part holding the line, step or option it names. */
   function partOf(doc: Doc, id: string): string {
@@ -2411,6 +2414,7 @@ export function createApp(options: AppOptions) {
       scripts: ["/static/connect.js"],
       body: views.connectPage({
         email,
+        chatGPTListing,
         publicUrl,
         address: `${connectorUrl}/mcp`,
         reference: accountRef(ctx.account!),
@@ -3616,7 +3620,7 @@ export function createApp(options: AppOptions) {
 
   // The business side.
 
-  const buildOptions = { selfServe: Boolean(oauth), mcpUrl: oauth?.resource ?? (connectorOn ? `${connectorUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
+  const buildOptions = { chatGPTListing, selfServe: Boolean(oauth), mcpUrl: oauth?.resource ?? (connectorOn ? `${connectorUrl}/mcp` : undefined), studio: Boolean(options.assistant) };
 
   function failedInvites(doc: Doc, state: DocState, delivery?: IndexedDoc["delivery"]) {
     if (!options.links || state.status === "signed" || state.status === "withdrawn" || isExpired(doc, now())) return [];
@@ -5272,6 +5276,7 @@ export function createApp(options: AppOptions) {
         connecting: Boolean(connecting || guest),
         body: views.signIn({
           ...said,
+          chatGPTListing,
           byEmail: Boolean(options.accounts),
           reviewer: Boolean(options.reviewer),
           connecting: connecting ? { name: connecting.client.name, backTo: new URL(connecting.redirectUri).host, consent: hashOf(headedTo) }
@@ -5423,7 +5428,7 @@ export function createApp(options: AppOptions) {
   // For agents: what this install is, the schema, and a send with no account.
 
   const pilotEnabled = Boolean(options.pilot && options.accounts && options.links);
-  const facts = () => ({ setup: Boolean(oauth), mcpSigning: options.mcpSigning, selfSign: !!options.accounts && !!options.links && !options.demo, publicUrl, connectorUrl, pilot: pilotEnabled, supportEmail: options.supportEmail, openSend: Boolean(options.openSend), connector: connectorOn, demo: options.demo, sample: sampleDoc(today()) });
+  const facts = () => ({ ...connection, mcpSigning: options.mcpSigning, selfSign: !!options.accounts && !!options.links && !options.demo, pilot: pilotEnabled, supportEmail: options.supportEmail, openSend: Boolean(options.openSend), sample: sampleDoc(today()) });
   const PUBLIC = { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" };
   /** Kept at Vercel's edge only, never by the browser; a response that sets a cookie is never kept. */
   const EDGE = { "Vercel-CDN-Cache-Control": "max-age=300, stale-while-revalidate=86400" };

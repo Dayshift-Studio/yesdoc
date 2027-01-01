@@ -2,6 +2,7 @@
 // code does: if what is stored, who processes it or how long it is kept
 // changes, change these pages in the same pull request.
 
+import { chatGPTLink, hasChatGPTListing } from "./chatgpt.ts";
 import { shell } from "./guides.ts";
 import { SAMPLE_PDF_URL } from "./sample-proof.ts";
 import { html, type Html } from "./html.ts";
@@ -228,9 +229,12 @@ export function supportPage(facts: SiteFacts, contact: Contact): string {
       </details>
       <details>
         <summary>How do I connect or disconnect an assistant?</summary>
-        ${facts.setup ? html`<p><a href="/connect">Connect your AI</a> using the same email for every assistant. <a href="/business/account#ai">Manage individual connections</a> in Account.</p>` : ""}
-        ${facts.connector ? html`<p>Connect your assistant to <code>${facts.connectorUrl ?? facts.publicUrl}/mcp</code> and sign in when asked. The same connection lets you send agreements and review ones you receive. To revoke its access, choose <strong>Disconnect</strong> beside it on your Account page.</p>
-          <p>In ChatGPT, type @ and select YesDoc. Paste your agreement link. If the review tools are missing, refresh YesDoc in your app settings. If your chat can’t display the agreement, open the original link to review it.</p>` : ""}
+        ${hasChatGPTListing(facts) ? html`<p>${chatGPTLink("Open YesDoc in ChatGPT")} and connect your account. In a new chat, type <strong>@</strong> and select <strong>YesDoc</strong>. Paste an agreement link or describe a deal.</p>
+          <p><a href="/connect">Connect another assistant</a> with the same YesDoc email. To remove access, choose <strong>Disconnect</strong> in <a href="/business/account#ai">Account</a>.</p>` : html`
+          ${facts.setup ? html`<p><a href="/connect">Connect your AI</a> using the same email for every assistant. <a href="/business/account#ai">Manage individual connections</a> in Account.</p>` : ""}
+          ${facts.connector ? html`<p>Connect your assistant to <code>${facts.connectorUrl ?? facts.publicUrl}/mcp</code> and sign in when asked. The same connection lets you send agreements and review ones you receive. To revoke its access, choose <strong>Disconnect</strong> beside it on your Account page.</p>
+            <p>In ChatGPT, type @ and select YesDoc. Paste your agreement link.</p>` : ""}`}
+        ${facts.connector ? html`<p>If the review tools are missing, refresh YesDoc in your app settings. If your chat can’t display the agreement, open the original link to review it.</p>` : ""}
         <p>For review without account access, use <code>${facts.connectorUrl ?? facts.publicUrl}/mcp/reader</code>. Keep the private notes link to yourself. Anyone with the agreement link can read questions your assistant sends to the business and the replies.</p>
       </details>
     </section>`,

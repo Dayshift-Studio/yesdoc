@@ -18,6 +18,7 @@ import { dayOf } from "./completed-email.ts";
 import { noPayDate, owedNow, PAY_WHEN } from "./pay-reminders.ts";
 import type { Reminders } from "./reminders.ts";
 import { clausesOf, type Clause } from "./clauses.ts";
+import { chatGPTLink } from "./chatgpt.ts";
 import { agentMark } from "./marks.ts";
 
 const notice = (kind: "error" | "ok" | "info", text: string | undefined | null) =>
@@ -662,8 +663,9 @@ export function signIn(
     sentTo?: string;
     demoLink?: string;
     demoCode?: string;
-    /** On the way to connecting an assistant: signing in here allows it. */
     reviewer?: boolean;
+    chatGPTListing?: boolean;
+    /** On the way to connecting an assistant: signing in here allows it. */
     connecting?: { name: string; backTo?: string; consent: string };
     /** On the way to sending an agreement. */
     sending?: boolean;
@@ -675,9 +677,11 @@ export function signIn(
 ): Html {
   const c = options.connecting;
   const setup = options.then?.startsWith("/connect");
+  const offerChatGPT = setup && options.chatGPTListing && !c && !options.error;
   const building = options.then === "/business/build";
   const heading = c ? html`Connect ${c.name} to YesDoc` : setup ? "Connect your AI" : options.sending ? "Confirm your email to send" : "Sign in to YesDoc.";
   const lead = c ? html`Use your YesDoc email. We’ll create an account if you’re new.`
+    : offerChatGPT ? "Use the same YesDoc email for each assistant."
     : setup ? "Use the same YesDoc email for each assistant. Once you sign in, choose your AI and approve access."
     : options.sending ? "Confirm your address to return to the agreement and send it."
     : building ? "Create your first draft. You’ll review it before anyone else sees it."
@@ -718,8 +722,10 @@ export function signIn(
   </section>
   <section class="entry-panel">
     ${notice("error", options.error)}
+    ${offerChatGPT ? html`${chatGPTLink("Open in ChatGPT", "entry-action launch-chatgpt")}
+      <p class="connect-divider">For other assistants</p>` : ""}
     ${options.byEmail ? html`<form method="post" action="/business/signin">
-      <label class="field"><span>Your email</span><input name="email" type="email" autocomplete="email" value="${options.lastEmail ?? ""}" placeholder="you@company.com" required autofocus></label>
+      <label class="field"><span>Your email</span><input name="email" type="email" autocomplete="email" value="${options.lastEmail ?? ""}" placeholder="you@company.com" required ${offerChatGPT ? "" : "autofocus"}></label>
       <button class="entry-action">Email me a code</button>
       ${c ? "" : html`<p class="hint">We’ll create an account if you’re new here.</p>`}
     </form>` : key}
@@ -768,7 +774,7 @@ export function message(title: string, text: string, back?: { href: string; labe
 
 /** The setup page never needs a private notes URL or access to an agreement to check a connection. */
 export function connectPage(o: {
-  email: string; address: string; publicUrl: string; reference?: string; here?: string;
+  email: string; address: string; publicUrl: string; reference?: string; here?: string; chatGPTListing?: boolean;
   connections?: { name: string; mark: AgentMark; id: string }[];
   back?: { href: string; title: string }; routine: string; events?: boolean; prompt?: string; pdf?: boolean;
 }): Html {
@@ -792,10 +798,10 @@ export function connectPage(o: {
       <details name="ai" data-provider="chatgpt">
         <summary>${agentMark("chatgpt", 20)} ChatGPT</summary>
         <div class="connect-steps">
-          <p>Choose YesDoc in Plugins. If you’re connected, type <strong>@YesDoc</strong> in chat.</p>
-          <p><a class="button" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Open ChatGPT plugins</a></p>
-          <p>For manual setup, choose <strong>Add custom MCP server</strong> if your workspace offers it.</p>
-          ${manual}
+          ${o.chatGPTListing ? html`<p>Connect YesDoc, then type <strong>@</strong> and choose <strong>YesDoc</strong> in a new chat.</p>
+            <p>${chatGPTLink("Open in ChatGPT", "button launch-chatgpt")}</p>`
+            : html`<p>Choose <strong>Add custom MCP server</strong> if your workspace offers it. Paste this address and approve access.</p>
+              ${manual}`}
         </div>
       </details>
       <details name="ai" data-provider="claude">
@@ -953,7 +959,7 @@ const pill = (status: DocState["status"], change = false, expired = false, asked
       : html`<span class="pill ${status}">${{ open: "Out for signing", frozen: "Signing now", signed: "Signed", withdrawn: "Withdrawn" }[status]}</span>`;
 
 /** The ways to start an agreement, as the empty page shows them: one live draft, built from your own AI or here, or the sample. */
-type BuildOptions = { mcpUrl?: string; selfServe?: boolean; studio: boolean; drafts?: DraftRow[]; usuals?: UsualRow[]; query?: string; after?: string; older?: string };
+type BuildOptions = { chatGPTListing?: boolean; mcpUrl?: string; selfServe?: boolean; studio: boolean; drafts?: DraftRow[]; usuals?: UsualRow[]; query?: string; after?: string; older?: string };
 
 export function businessList(rows: ListRow[], broken: number, waiting: WaitingRow[], show: string, options: BuildOptions): Html {
   const query = options.query?.trim() ?? "";
@@ -1776,6 +1782,7 @@ export type PageAgent = {
   link: string;
   /** No agent connected (or nobody signed in): where to connect one. */
   connect?: string;
+  chatGPTListing?: boolean;
   me?: {
     /** What to call the reader's AI: "Claude", or "AI" when several are connected. */
     name: string;
@@ -1797,7 +1804,8 @@ function aiControl(agent: PageAgent, open: { chatgpt: string; claude: string }, 
       ${agent.connect || !hasNotes ? html`<details class="review-more">
         <summary aria-label="More review options">•••</summary>
         <div>
-          ${agent.connect ? html`<a href="${agent.connect}">Connect an assistant</a>` : ""}
+          ${agent.connect && agent.chatGPTListing ? chatGPTLink("Get YesDoc for ChatGPT") : ""}
+          ${agent.connect ? html`<a href="${agent.connect}">${agent.chatGPTListing ? "Other assistants" : "Connect an assistant"}</a>` : ""}
           ${hasNotes ? "" : html`<form method="post" action="/d/${docId}/notes/start"><button class="link">Get a private link</button></form>`}
         </div>
       </details>` : ""}
@@ -1919,7 +1927,8 @@ export function buildStart(o: BuildOptions): Html {
       <div>
         <p>In a chat with YesDoc connected, type or dictate something like this.</p>
         <div class="start-example"><span data-copy-text>Use YesDoc to draft a quote for Chris. ${example} Show me the draft before sending.</span><button type="button" class="quiet small" data-copy-button>Copy prompt</button></div>
-        ${o.selfServe ? html`<p><a class="button" href="/connect">Connect your AI</a></p>` :
+        ${o.chatGPTListing ? html`<p>${chatGPTLink("Open in ChatGPT", "button launch-chatgpt")} <a href="/connect">Other assistants</a></p>`
+          : o.selfServe ? html`<p><a class="button" href="/connect">Connect your AI</a></p>` :
           html`<div class="connect-address"><code data-copy-text>${o.mcpUrl}</code><button type="button" class="quiet small" data-copy-button>Copy address</button></div>`}
         <p class="hint">Connect only an assistant you trust. It can read and send agreements and record payments. ${o.selfServe ? html`<a href="/business/account#ai">Manage access</a>` : ""}</p>
       </div>
