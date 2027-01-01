@@ -259,7 +259,13 @@ test("the list shows what is out, reminds on the second press and picks one up i
   const sent = kit.mailer.sent.length;
   await card.button("Remind Sam Okafor about Seven").click();
   assert.equal(kit.mailer.sent.length, sent);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  card.host.override = async name => { if (name === "send_reminder") await gate; };
   await card.button("Email Sam Okafor?").click();
+  await card.button("Sending…").waitFor();
+  assert.equal(await card.button("Coming up").isDisabled(), true);
+  release();
   await card.button("Reminded").waitFor();
   assert.equal(kit.mailer.sent.length, sent + 1);
   await card.button("Show all 7").click();
@@ -657,6 +663,53 @@ test("an empty desk can refresh, stays current on host replay and reports one in
   assert.equal(await item.isVisible(), true);
 });
 
+test("status and dates share one card and fetch fresh results without carrying over reminder consent", async t => {
+  const kit = await setup(t);
+  await kit.send("First appointment");
+  kit.later(25);
+  const card = await draw(t, kit, "list_documents", await kit.call("list_documents", { limit: 8 }));
+  if (!card) return;
+  const queries: object[] = [];
+  card.host.override = (_name, args) => { queries.push(args); };
+  await card.button("Remind Sam Okafor about First appointment").click();
+  await card.button("Email Sam Okafor?").waitFor();
+  await card.button("Coming up").click();
+  await card.app.getByRole("heading", { name: "Coming up" }).waitFor();
+  await card.page.evaluate(() => (window as any).replay());
+  await card.app.getByText(/Next 30 days/).waitFor();
+  await kit.propose("Studio rental");
+  await card.button("Agreements").click();
+  await card.app.getByText("Studio rental").waitFor();
+  assert.equal(await card.button("Email Sam Okafor?").count(), 0);
+  assert.equal(await card.button("Remind Sam Okafor about First appointment").count(), 1);
+  assert.deepEqual(card.calls, ["coming_up", "list_documents"]);
+  assert.deepEqual(queries, [{ days: 30 }, { limit: 8 }]);
+  assert.equal(kit.mailer.sent.length, 1);
+  assert.equal(card.said.length, 0);
+  assert.ok(await card.app.locator("body").evaluate((body: HTMLElement) => body.scrollWidth <= body.clientWidth));
+
+  // A response for another date range isn't the view the sender requested.
+  card.host.override = () => kit.call("coming_up", { days: 7 });
+  await card.button("Coming up").click();
+  await card.app.getByText(/Couldn’t switch/).waitFor();
+  assert.equal(await card.app.getByText("Studio rental").count(), 1);
+});
+
+test("a partial scan never clears the sender’s queue or implies no dates are due", async t => {
+  const kit = await setup(t);
+  await kit.docs.add("a".repeat(22), new Date().toISOString());
+  const desk = await kit.call("list_documents");
+  assert.equal(desk.structuredContent.unreadable.length, 1);
+  assert.match(desk._meta["yesdoc/card"].sub, /couldn’t be read/);
+  assert.equal(desk._meta["yesdoc/card"].empty.say, undefined);
+  const out = await kit.call("list_documents", { awaitingSignature: true });
+  assert.doesNotMatch(out._meta["yesdoc/card"].empty.line, /Nobody/);
+  assert.equal(out._meta["yesdoc/card"].other, undefined);
+  const dates = await kit.call("coming_up");
+  assert.doesNotMatch(JSON.stringify(dates), /Nothing is due/);
+  assert.match(dates.content[0].text, /couldn’t be read/);
+});
+
 test("refreshing after the last filtered result disappears leaves a usable list", async t => {
   const kit = await setup(t);
   for (const title of ["One", "Two", "Three", "Four", "Five", "Six"]) await kit.send(title);
@@ -806,6 +859,9 @@ test("what is coming up is drawn by date, and pressing one opens its agreement",
   if (!card) return;
   await card.app.getByRole("heading", { name: "Coming up" }).waitFor();
   assert.equal(await card.app.locator(".leaf b").innerText(), String(Number(soon.slice(8, 10))));
+  await card.button("Agreements").click();
+  await card.app.getByRole("heading", { name: "Your agreements" }).waitFor();
+  await card.button("Coming up").click();
   await card.button(/Expires unsigned/).click();
   for (let n = 0; n < 40 && card.said.length < 2; n++) await card.page.waitForTimeout(50);
   assert.match(JSON.stringify(card.said), /Show me “Studio rental” for Sam Okafor/);

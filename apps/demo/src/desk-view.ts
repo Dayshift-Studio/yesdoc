@@ -56,7 +56,9 @@ export type DeskCard =
       /** Shown when there is nothing. */
       empty: { line: string; say?: string; verb?: string };
       /** Asked again by Refresh. */
-      again?: { tool: string; args: Record<string, unknown> };
+      again?: { tool: "list_documents" | "coming_up"; args: Record<string, unknown> };
+      /** Only the sender’s general lists can switch between status and dates. */
+      other?: { tool: "list_documents" | "coming_up"; args: Record<string, unknown> };
       /** There are more than were read. */
       more?: boolean;
       /** Words for the tabs. Without them the rows are one plain list. */
@@ -92,7 +94,11 @@ h1, p { margin: 0; }
 [hidden] { display: none !important; }
 #root.document { min-height: 0; }
 html.beside #root.document { border-radius: 0; box-shadow: none; min-height: 100vh; }
-.desk-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; padding: 15px 20px 11px; }
+.desk-head { display: flex; align-items: center; gap: 8px; padding: 13px 20px 11px; }
+.desk-heading { flex: 1; min-width: 0; }
+.desk-swap { font-size: 13px; font-weight: 580; padding: 6px 10px; min-height: 36px; border-radius: 99px; background: var(--color-background-tertiary); }
+.desk-swap:hover { box-shadow: inset 0 0 0 1px var(--rule); }
+.desk-swap:disabled { color: var(--muted); cursor: default; }
 .desk-head h1 { font-size: 19px; line-height: 1.2; letter-spacing: -.035em; font-weight: 680; }
 .desk-head p { color: var(--muted); font-size: 13px; }
 .desk-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 16px 10px; }
@@ -234,15 +240,18 @@ const SCRIPT = String.raw`
     return node;
   }
 
-  var card = null, delivered = "", tab = "", all = false, busy = false, note = "", reminded = {};
+  var card = null, delivered = "", tab = "", all = false, busy = false, note = "", reminded = {}, back = null;
+  function sending() { return Object.values(reminded).indexOf("Sending…") !== -1; }
   function matches(row) { return !tab || row.tone === tab; }
   function go(row) {
     if (busy) return;
     if (!row.say) return openUrl(row.url);
     busy = true;
-    sayInChat(row.say, row.about).then(function () { busy = false; }, function () {
+    var source = card;
+    sayInChat(row.say, row.about).then(function () { if (card === source) { busy = false; paint(); } }, function () {
+      if (card !== source) return;
       busy = false;
-      if (row.url) return openUrl(row.url);
+      if (row.url) { paint(); return openUrl(row.url); }
       note = "Ask in the chat: " + row.say;
       paint();
     });
@@ -251,6 +260,7 @@ const SCRIPT = String.raw`
   function nudge(row) {
     var r = row.remind, key = r.documentId + ":" + r.rev, was = reminded[key];
     var b = press("nudge" + (was === "sure" ? " sure" : ""), was === "sure" ? "Email " + r.who + "?" : was || "Remind", function () {
+      if (busy) return;
       if (was === "Refresh list") return refresh();
       if (reminded[key] !== "sure") { reminded[key] = "sure"; return paint(key); }
       var attempts = reminded;
@@ -269,7 +279,7 @@ const SCRIPT = String.raw`
       }, function () { attempts[key] = "Unconfirmed"; }).then(function () { if (attempts === reminded) paint(); });
     });
     b.dataset.key = key;
-    b.disabled = Boolean(was && was !== "sure" && was !== "Refresh list");
+    b.disabled = busy || Boolean(was && was !== "sure" && was !== "Refresh list");
     if (!was) b.setAttribute("aria-label", "Remind " + r.who + " about " + row.title);
     return b;
   }
@@ -292,35 +302,53 @@ const SCRIPT = String.raw`
     if (row.remind) li.appendChild(nudge(row));
     return li;
   }
-  function refresh() {
-    if (busy || !card.again) return;
+  function refresh(switchView) {
+    if (busy || sending() || !card.again) return;
+    var swap = switchView === true, source = card;
+    var target = swap ? (back ? back.again : card.other) : card.again;
+    if (!target || (target.tool !== "list_documents" && target.tool !== "coming_up")) return;
+    var focus = swap ? "swap" : "refresh";
+    var failure = swap ? "Couldn’t switch views. Try again or ask in chat." : "Couldn’t refresh. Last view shown.";
     busy = true;
-    var source = card;
     note = "Checking…";
     paint();
-    request("tools/call", { name: card.again.tool, arguments: card.again.args }).then(function (reply) {
+    request("tools/call", { name: target.tool, arguments: target.args }).then(function (reply) {
       if (card !== source) return;
       var out = reply && !reply.error && reply.result;
       var next = out && !out.isError && cardOf(out._meta);
       busy = false;
-      if (next && next.kind === "list" && contentKey(next.again) === contentKey(source.again)) {
+      if (next && next.kind === "list" && contentKey(next.again) === contentKey(target)) {
+        if (swap) {
+          // Remember only the query and display preference, never results or approval.
+          var previous = { again: source.again, tab: tab, all: all };
+          tab = back ? back.tab : ""; all = back ? back.all : false;
+          back = previous;
+        }
         note = ""; card = next; reminded = {};
-      } else note = "Couldn’t refresh. Last view shown.";
-      paint("refresh");
+      } else note = failure;
+      paint(focus);
     }, function () {
       if (card !== source) return;
-      busy = false; note = "Couldn’t refresh. Last view shown."; paint("refresh");
+      busy = false; note = failure; paint(focus);
     });
   }
   function drawList() {
     var rows = card.rows, count = { needs: 0, wait: 0, done: 0, off: 0 };
     rows.forEach(function (row) { count[row.tone]++; });
     var head = el("header", "desk-head");
-    head.appendChild(el("h1", "", card.title));
+    var heading = el("div", "desk-heading");
+    heading.appendChild(el("h1", "", card.title));
     var parts = [];
     if (card.sub) parts.push(card.sub);
     else if (count.needs) parts.push(count.needs + " to review");
-    if (parts.length) head.appendChild(el("p", "", parts.join(" · ")));
+    if (parts.length) heading.appendChild(el("p", "", parts.join(" · ")));
+    head.appendChild(heading);
+    if (card.other && card.again) {
+      var swap = press("desk-swap", card.other.tool === "coming_up" ? "Coming up →" : "← Agreements", function () { refresh(true); });
+      swap.dataset.key = "swap";
+      swap.disabled = busy || sending();
+      head.appendChild(swap);
+    }
     root.appendChild(head);
     if (!rows.length) {
       var none = el("div", "desk-empty");
@@ -335,7 +363,7 @@ const SCRIPT = String.raw`
       var tabs = el("div", "desk-tabs");
       tabs.setAttribute("role", "group");
       tabs.setAttribute("aria-label", "Show");
-      [["", "All", rows.length], ["needs", "Needs you", count.needs], ["wait", "Waiting", count.wait], ["done", "Signed", count.done], ["off", "Closed", count.off]].forEach(function (one) {
+      [["", card.more ? "This page" : "All", rows.length], ["needs", "Needs you", count.needs], ["wait", "Waiting", count.wait], ["done", "Signed", count.done], ["off", "Closed", count.off]].forEach(function (one) {
         if (one[0] && !one[2]) return;
         var b = press("", one[1], function () { tab = one[0]; paint(); });
         b.appendChild(el("span", "n", one[2]));
@@ -359,13 +387,14 @@ const SCRIPT = String.raw`
       left.textContent = "As of " + asOf.toLocaleString(undefined, clock);
     }
     foot.appendChild(left);
-    if (!open) foot.appendChild(press("", "Show all " + mine.length, function () {
+    if (!open) foot.appendChild(press("", (card.more ? "Show " : "Show all ") + mine.length, function () {
       if (!roomy()) { all = true; return paint(); }
       widen().then(function (wide) { if (!wide) all = true; paint(); });
     }));
     else if (card.again) {
       var check = press("", "Refresh", refresh);
       check.dataset.key = "refresh";
+      check.disabled = busy || sending();
       foot.appendChild(check);
     }
     if (left.textContent || foot.children.length > 1) root.appendChild(foot);
@@ -428,7 +457,7 @@ const SCRIPT = String.raw`
       delivered = key;
       card = next;
       busy = all = false;
-      tab = ""; note = ""; reminded = {};
+      tab = ""; note = ""; reminded = {}; back = null;
       return paint();
     }
     if (card) return;
