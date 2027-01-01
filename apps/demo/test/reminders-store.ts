@@ -69,6 +69,7 @@ export const holdsPayReminders = ({ payReminders }: DocIndex) => holdsDueRows(pa
 export const holdsUnsigned = ({ unsigned }: DocIndex) => holdsDueRows(unsigned as unknown as DueRows<{ dueAt: string }>);
 
 export const holdsTermDates = ({ termDates }: DocIndex) => holdsDueRows(termDates);
+export const holdsWeekly = ({ weekly }: DocIndex) => holdsDueRows(weekly);
 
 async function holdsDueRows(rows: DueRows<{ dueAt: string }>) {
   const at = "2026-12-10T15:00:00.000Z", until = "2026-12-11T15:00:00.000Z";

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { holdsDrafts } from "@yesdoc/demo/test/drafts-store.ts";
-import { holdsPayReminders, holdsReminders, holdsTermDates, holdsUnsigned } from "@yesdoc/demo/test/reminders-store.ts";
+import { holdsPayReminders, holdsReminders, holdsTermDates, holdsUnsigned, holdsWeekly } from "@yesdoc/demo/test/reminders-store.ts";
 import { holdsDesk } from "@yesdoc/demo/test/desk-store.ts";
 import { holdsProposalReservation } from "@yesdoc/demo/test/proposals-store.ts";
 import { convexTest } from "convex-test";
@@ -351,6 +351,7 @@ test("a due reminder goes to one run only, and the sender's later choice stands"
 test("so does a due payment reminder", () => holdsPayReminders(fresh().docIndex()));
 test("and an agreement still out for signing", () => holdsUnsigned(fresh().docIndex()));
 test("and a term that renews or ends", () => holdsTermDates(fresh().docIndex()));
+test("and the weekly email", () => holdsWeekly(fresh().docIndex()));
 
 test("documents and proposals are listed per business, and waiting sends are kept", async () => {
   const store = fresh();

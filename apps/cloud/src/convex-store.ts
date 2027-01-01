@@ -306,6 +306,7 @@ export class ConvexStore implements Store {
       },
       unsigned: dueRows("unsigned"),
       termDates: dueRows("term-dates"),
+      weekly: dueRows("weekly"),
       resolveHook: (owner, eventId) => this.ask<{ docId: string; ask?: number } | null>("resolveHook", { owner, eventId }),
       founderActivity: (owner, since, until) => this.ask<import("@yesdoc/demo/src/delivery.ts").FounderActivity>("founderActivity", { owner, since, until }),
       delivery: async docId => (await this.ask<Delivery | null>("getDelivery", { docId })) ?? undefined,

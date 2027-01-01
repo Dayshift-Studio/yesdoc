@@ -17,7 +17,7 @@ import { createApp } from "../src/app.ts";
 import { memoryDocIndex, sqliteDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
 import { dueAfter, nextDue } from "../src/reminders.ts";
-import { holdsPayReminders, holdsReminders, holdsTermDates, holdsUnsigned } from "./reminders-store.ts";
+import { holdsPayReminders, holdsReminders, holdsTermDates, holdsUnsigned, holdsWeekly } from "./reminders-store.ts";
 
 test("a due reminder goes to one run only in the local indexes", async () => {
   await holdsReminders(memoryDocIndex());
@@ -28,6 +28,8 @@ test("a due reminder goes to one run only in the local indexes", async () => {
   await holdsUnsigned(sqliteDocIndex(new DatabaseSync(":memory:")));
   await holdsTermDates(memoryDocIndex());
   await holdsTermDates(sqliteDocIndex(new DatabaseSync(":memory:")));
+  await holdsWeekly(memoryDocIndex());
+  await holdsWeekly(sqliteDocIndex(new DatabaseSync(":memory:")));
 });
 
 test("the next one is counted from the last email and never set in the past", () => {
