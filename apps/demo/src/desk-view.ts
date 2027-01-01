@@ -56,7 +56,7 @@ export type DeskCard =
       /** Shown when there is nothing. */
       empty: { line: string; say?: string; verb?: string };
       /** Asked again by Refresh. */
-      again?: { tool: "list_documents" | "coming_up"; args: Record<string, unknown> };
+      again?: { tool: "inbox" | "list_documents" | "coming_up"; args: Record<string, unknown> };
       /** Only the sender’s general lists can switch between status and dates. */
       other?: { tool: "list_documents" | "coming_up"; args: Record<string, unknown> };
       /** There are more than were read. */
@@ -306,7 +306,7 @@ const SCRIPT = String.raw`
     if (busy || sending() || !card.again) return;
     var swap = switchView === true, source = card;
     var target = swap ? (back ? back.again : card.other) : card.again;
-    if (!target || (target.tool !== "list_documents" && target.tool !== "coming_up")) return;
+    if (!target || (target.tool !== "list_documents" && target.tool !== "coming_up" && !(target.tool === "inbox" && !swap))) return;
     var focus = swap ? "swap" : "refresh";
     var failure = swap ? "Couldn’t switch views. Try again or ask in chat." : "Couldn’t refresh. Last view shown.";
     busy = true;
