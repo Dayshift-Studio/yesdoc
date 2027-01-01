@@ -17,6 +17,7 @@
 // Everything the sender wrote is set as text, never as markup.
 
 import { cardMark } from "./card-frame.ts";
+import { CLAUSE_SCRIPT, CLAUSE_STYLE } from "./clause-review.ts";
 import { CARD_CAPABILITIES, HOST_SCRIPT, HOST_STYLE } from "./card-host.ts";
 import { SENDER_SCRIPT, SENDER_STYLE } from "./sender-card.ts";
 import { REQUEST_SCRIPT, REQUEST_STYLE } from "./request-card.ts";
@@ -34,7 +35,11 @@ export type AgreementView = {
   from: string;
   sub: string;
   /** Public suggestions only. Verified private requests stay on the signing page. */
-  review?: { revision: number; waiting: number; currency: string; changes?: string[] };
+  review?: {
+    revision: number; waiting: number; currency: string; changes?: string[];
+    updated?: string[];
+    comments?: { at: string; question: string; reply?: string }[];
+  };
   /** One or more signatures fix the choices even when signing happens on the page. */
   progress?: { signed: number; total: number };
   senderRevision?: number;
@@ -817,7 +822,7 @@ const SCRIPT = `
         var want = String(one.phrase).toLowerCase();
         var walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null);
         for (var t = walk.nextNode(); t; t = walk.nextNode()) {
-          if (t.parentNode && /^(TEXTAREA|OPTION|BUTTON|MARK)$/.test(t.parentNode.nodeName)) continue;
+          if (t.parentElement && t.parentElement.closest("textarea,option,button,mark,.clause-extra,.clause-updated")) continue;
           var at = t.nodeValue.toLowerCase().indexOf(want);
           if (at < 0) continue;
           var hit = t.splitText(at);
@@ -889,6 +894,7 @@ const SCRIPT = `
         if (item.features) what.appendChild(features(item.features));
         line.append(what, el("span", item.on ? "amount" : "soft", item.on ? item.amount : "Excluded"));
         box.appendChild(line);
+        clause(line, item);
         return;
       }
       if (item.pick === "one" && item.group) {
@@ -901,7 +907,9 @@ const SCRIPT = `
           return groups[item.group].appendChild(card(item));
         }
       }
-      box.appendChild(row(item));
+      var priced = row(item);
+      box.appendChild(priced);
+      clause(priced, item);
     });
     return box;
   }
@@ -977,8 +985,9 @@ const SCRIPT = `
   }
   function card(item) {
     // Keep the editable quantity outside the radio's label.
-    var box = el(item.qty ? "div" : "label", "card" + (item.on ? " on" : ""));
-    var choice = item.qty ? box.appendChild(el("label")) : box;
+    var separate = item.qty || (view.review && !view.closed);
+    var box = el(separate ? "div" : "label", "card" + (item.on ? " on" : ""));
+    var choice = separate ? box.appendChild(el("label")) : box;
     var name = el("span", "name");
     name.appendChild(picker(item));
     name.appendChild(el("span", "", item.text));
@@ -986,6 +995,7 @@ const SCRIPT = `
     choice.appendChild(el("span", "amount", item.amount));
     if (item.features) choice.appendChild(features(item.features));
     if (item.qty) box.appendChild(qty(item));
+    clause(box, item);
     return box;
   }
   function ask(part) {
@@ -1064,6 +1074,7 @@ const SCRIPT = `
       line.appendChild(what);
       line.appendChild(el("span", "amount", step.amount || ""));
       box.appendChild(line);
+      clause(line, step);
     });
     return box;
   }
@@ -1538,9 +1549,9 @@ const SCRIPT = `
     var previousDetails = sameRevision && v.receipt && v.pdfUrl && view.pdfUrl === v.pdfUrl && view.sender === v.sender
       ? root.querySelector(".full[open] .terms") : null;
     var firstSignature = locked && !(view && (view.progress || (view.sign && view.sign.locked)));
-    if (!sameRevision || v.closed || firstSignature) draft = null;
+    if (!sameRevision || v.closed || firstSignature) { draft = null; questions.clear(); }
     if (sameRevision && v.review && !v.review.changes && view.review.changes)
-      v = Object.assign({}, v, { review: Object.assign({}, v.review, { changes: view.review.changes }) });
+      v = Object.assign({}, v, { review: Object.assign({}, v.review, { changes: view.review.changes, updated: view.review.updated }) });
     if (!sameRevision || firstSignature) acks = {};
     if (!sameRevision || v.closed || locked) invalidQty.clear();
     // An older preview may arrive while the reader is still typing. Keep the
@@ -1630,7 +1641,8 @@ const SCRIPT = `
       root.appendChild(delta);
     }
     if (v.review && v.review.waiting && !v.closed) {
-      root.appendChild(el("p", "notice", "Waiting for a reply. Pending requests aren’t part of these terms."));
+      var waiting = el("p", "notice", "Waiting for a reply. Pending requests aren’t part of these terms.");
+      root.appendChild(waiting);
     }
     if (v.agent) root.appendChild(el("p", "agent soft", v.agent));
     if (Array.isArray(v.problems) && v.problems.length) {
@@ -1679,6 +1691,8 @@ const SCRIPT = `
         part.steps.forEach(function (step) { if (step.id) side.appendChild(notesOn(step.id, step.text)); });
       }
       else main.appendChild(ask(part));
+      if (part.kind !== "heading" && part.kind !== "lines" && (part.kind !== "schedule" || !part.steps.some(function (step) { return step.id; })))
+        clause(main, part);
       side.appendChild(notesOn(part.id));
       var ids = [part.id];
       if (part.kind === "lines") part.items.forEach(function (item) { ids.push(item.id); });
@@ -1689,6 +1703,7 @@ const SCRIPT = `
       block.appendChild(side);
       (part.kind === "notice" ? root : contents).appendChild(block);
     });
+    if (waiting && root.querySelectorAll(".clause-post.pending").length === v.review.waiting) waiting.remove();
     if (receipt) {
       root.appendChild(receiptPanel(receipt));
       var full = el("details", "full");
@@ -1816,6 +1831,7 @@ const SCRIPT = `
   }
   window.addEventListener("resize", function () { if (view) floatNotes(); });
   ${HOST_SCRIPT}
+  ${CLAUSE_SCRIPT}
   ${REQUEST_SCRIPT}
   ${SENDER_SCRIPT}
   // Once the server has withdrawn this link, a replay of the original
@@ -1831,6 +1847,7 @@ const SCRIPT = `
     view = null;
     senderSession = null;
     draft = null;
+    questions.clear();
     folds = null;
     root.className = "recipient";
     root.style.minHeight = "";
@@ -1960,7 +1977,7 @@ export function agreementCardHTML(extraScript = "", extraStyle = "") {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc agreement</title>
-<style>${CARD_STYLE}${STYLE}${REQUEST_STYLE}${SENDER_STYLE}${HOST_STYLE}html.beside body { padding: calc(16px + var(--safe-top, 0px)) calc(16px + var(--safe-right, 0px)) calc(16px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px)); }${extraStyle}</style>
+<style>${CARD_STYLE}${STYLE}${CLAUSE_STYLE}${REQUEST_STYLE}${SENDER_STYLE}${HOST_STYLE}html.beside body { padding: calc(16px + var(--safe-top, 0px)) calc(16px + var(--safe-right, 0px)) calc(16px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px)); }${extraStyle}</style>
 </head>
 <body>
 ${CARD_ART}

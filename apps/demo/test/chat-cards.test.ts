@@ -504,11 +504,42 @@ test("a replay of the hosted review never resets a choice or an open change draf
   assert.deepEqual(c.calls, ["try_answers"]);
 });
 
+test("the small speech bubble asks in this chat, surviving a price refresh without selecting or sending", async t => {
+  const c = await reviewWithChoice(t);
+  if (!c) return;
+  const sent = c.kit.mailer.sent.length;
+  const bubble = c.button("Ask in chat about Album");
+  assert.equal(await bubble.count(), 1);
+  await bubble.click();
+  assert.equal(await c.album.isChecked(), false);
+  const input = c.app.getByRole("textbox", { name: "Question about Album" });
+  await input.fill("Does the album include shipping?");
+  await c.page.evaluate(() => (window as any).replay());
+  assert.equal(await input.inputValue(), "Does the album include shipping?");
+  await c.album.check();
+  await c.app.getByText("$4,950.00").first().waitFor();
+  assert.equal(await input.inputValue(), "Does the album include shipping?");
+  await c.app.getByRole("button", { name: "Ask in chat", exact: true }).click();
+  await input.waitFor({ state: "detached" });
+  assert.equal(c.said.length, 1);
+  assert.equal(c.said[0][0], "ui/message");
+  const prompt = c.said[0][1].content[0].text;
+  assert.ok(prompt.includes("Does the album include shipping?") && prompt.includes(c.id));
+  assert.match(prompt, /revision 1, part "album"/);
+  assert.doesNotMatch(prompt, /\/notes\//);
+  assert.deepEqual(c.calls, ["try_answers"]);
+  assert.equal((await c.kit.service.state(c.id)).asks.length, 0);
+  assert.equal(c.kit.mailer.sent.length, sent);
+  assert.equal(await c.album.isChecked(), true);
+});
+
 test("a slow price refresh cannot replace another agreement delivered in the same frame", async t => {
   const c = await reviewWithChoice(t);
   if (!c) return;
   const { documentId } = (await c.kit.send("Second shoot")).structuredContent;
   const second = await c.kit.call("read_agreement", { link: "/d/" + documentId });
+  await c.button("Ask in chat about Album").click();
+  await c.app.getByRole("textbox", { name: "Question about Album" }).fill("Only for this reader");
   let resume!: () => void;
   const gate = new Promise<void>(resolve => { resume = resolve; });
   c.host.override = async (name, args) => { const response = await c.kit.call(name, args); await gate; return response; };
@@ -522,6 +553,8 @@ test("a slow price refresh cannot replace another agreement delivered in the sam
   await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
   assert.equal(await c.app.getByText("Second shoot").count(), 1);
   assert.equal(await c.album.count(), 0);
+  assert.equal(await c.app.locator(".clause-editor").count(), 0);
+  assert.equal(c.said.length, 0);
 });
 
 test("a withdrawal closes the hosted reader on the next price check, even after replay", async t => {
