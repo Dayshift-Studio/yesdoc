@@ -34,7 +34,8 @@ export interface DocIndex {
   /** A bounded owner-only snapshot computed beside the data on hosted installations. */
   founderActivity?(owner: string, since: string, until: string): Promise<import("./delivery.ts").FounderActivity>;
   delivery(docId: string): Promise<Delivery | undefined>;
-  recordDelivery(docId: string, event: DeliveryUpdate): Promise<void>;
+  /** False for a stale or already claimed bounce. The decision and write are atomic. */
+  recordDelivery(docId: string, event: DeliveryUpdate): Promise<boolean>;
   /** Reserve a signing reminder before handing it to the mail service. */
   reserveReminder(docId: string, attempt: ReminderAttempt): Promise<boolean>;
   /** The reminders YesDoc sends by itself for this document, if the sender turned them on. */
@@ -168,7 +169,11 @@ export function memoryDocIndex(): DocIndex {
     termDates: memoryDueRows(),
     delivery: async (id) => status.get(id),
     recordDelivery: async (id, event) => {
-      status.set(id, updateDelivery(status.get(id), event));
+      const before = status.get(id);
+      const next = updateDelivery(before, event);
+      if (next === before) return false;
+      status.set(id, next);
+      return true;
     },
     async reserveReminder(id, attempt) {
       const next = reserveReminder(status.get(id), reminding.get(id), attempt);
@@ -267,7 +272,10 @@ export function sqliteDocIndex(db: DatabaseSync, { readOnly = false } = {}): Doc
     unsigned: sqliteDueRows(db, "host_unsigned"),
     termDates: sqliteDueRows(db, "host_term_dates"),
     delivery: async (id) => read(id),
-    recordDelivery: async (id, event) => void changeDelivery(id, before => updateDelivery(before, event)),
+    recordDelivery: async (id, event) => changeDelivery(id, before => {
+      const next = updateDelivery(before, event);
+      return next === before ? undefined : next;
+    }),
     reserveReminder: async (id, attempt) => changeDelivery(id, before => reserveReminder(before, reminders(id), attempt)),
     reminders: async (id) => reminders(id),
     async setReminders(id, row) {

@@ -121,7 +121,7 @@ import { completedLetter, dayOf, invoiceLetter, invoiceReceiptLetter, invoiceVoi
 import { copyAction, copyPanel, copyRecipients, recordCopy } from "./copy-delivery.ts";
 import { amountWithCurrency, invoiceBalance } from "./amount.ts";
 import { currentReminders, reminderAudience, sameReminderTargets, signingAudience } from "./reminder-consent.ts";
-import { reserveReminder, type ReminderAttempt } from "./delivery.ts";
+import { cameBack, invitationRound, reserveReminder, type ReminderAttempt } from "./delivery.ts";
 import { fromResend, lostInvite, signerTag, signingTags } from "./bounces.ts";
 import { lookAgain, termDay, TERM_LEAD_DAYS } from "./term-dates.ts";
 import { afterFollowUp, waitFor } from "./unsigned.ts";
@@ -1302,7 +1302,8 @@ export function createApp(options: AppOptions) {
     const failed: string[] = [];
     const attempted: string[] = [];
     const external = new Set<string>();
-    const bounces = attempt?.retry ? (await docs.delivery(docId))?.bounces : undefined;
+    const delivery = attempt ? await docs.delivery(docId) : undefined;
+    const rounds: { signer: string; round: number }[] = [];
     for (const signer of recipients) {
       try {
         const also = others(signer);
@@ -1358,6 +1359,10 @@ export function createApp(options: AppOptions) {
           if (total) write.card = { title, from, total, totalLabel: !frozen && hasOptions ? "Starting total" : "Total" };
         }
         const message = renderLetter(dressed, write);
+        // Never let an older reminder card resend an invitation that came back.
+        if (reminder && delivery?.rev === revision && delivery.failed.includes(signer.id)) continue;
+        const round = invitationRound(delivery, revision, signer.id, Boolean(reminder));
+        if (round) rounds.push({ signer: signer.id, round });
         attempted.push(signer.id);
         await options.links.mailer.send({
           to: signer.email,
@@ -1366,8 +1371,8 @@ export function createApp(options: AppOptions) {
           idempotencyKey: hashOf(JSON.stringify(reminder
             ? ["signing-reminder", docId, revision, signer.id, attempt.at]
             // After a bounce, the same key would only return the first answer.
-            : ["signing-invite", docId, revision, signer.id, turnVersion, ...(bounces ? [bounces] : [])])),
-          tags: signingTags(docId, revision, signer.id),
+            : ["signing-invite", docId, revision, signer.id, turnVersion, ...(round ? [round] : [])])),
+          tags: signingTags(docId, revision, signer.id, round),
           ...(replyTo ? { replyTo } : {}),
           subject: turnReady
             ? `Your turn to sign: ${title}`
@@ -1404,6 +1409,7 @@ export function createApp(options: AppOptions) {
     }
     await rememberDelivery(docId, {
       rev: revision, attempted, failed,
+      ...(rounds.length ? { rounds } : {}),
       ...(external.size ? { acceptedAt: now().toISOString() } : {}),
       // Every accepted signing email counts here, whoever it went to.
       ...(attempted.some(id => !failed.includes(id)) ? { mailedAt: now().toISOString() } : {}),
@@ -2726,6 +2732,7 @@ export function createApp(options: AppOptions) {
     const targets = toChase(doc.signers, state);
     if (!targets.length) return "nobody" as const;
     if (state.rev !== rev || !sameReminderTargets(doc, targets, signerIds)) return "changed" as const;
+    if (failedInvites(doc, state, await docs.delivery(docId)).length) return "delivery_failed" as const;
     const attempt = { rev, at: now().toISOString() };
     if (!await docs.reserveReminder(docId, attempt)) return "too_soon" as const;
     const mailed = await mailLink(docId, rev, state.change?.note, targets, undefined, attempt);
@@ -2846,33 +2853,43 @@ export function createApp(options: AppOptions) {
   }
 
   /** A signing email came back. The sender hears it, and their page offers to try again. */
-  async function inviteLost({ docId, rev, signer: tag }: { docId: string; rev: number; signer: string }) {
+  async function inviteLost({ docId, rev, signer: tag, round }: NonNullable<ReturnType<typeof lostInvite>>) {
     let read;
     try { read = await service.doc(docId); }
     catch (problem) { if (problem instanceof YesdocError && problem.code === "not_found") return; throw problem; }
     const { doc, state } = read;
     if (state.rev !== rev || closedToSigning(doc, state)) return;
     const signer = stillToSign(doc.signers, state.version).find((one) => signerTag(one.id) === tag);
-    // The same news can arrive twice.
-    if (!signer || (await docs.delivery(docId))?.failed.includes(signer.id)) return;
-    await docs.recordDelivery(docId, { bounced: signer.id, rev });
-    const sender = await senderEmail(docId, doc);
-    if (!sender || !options.links || normalEmail(sender) === normalEmail(signer.email)) return;
-    const title = oneLiner(doc.title), name = oneLiner(signer.name);
+    if (!signer) return;
+    // Two workers can receive the same event. Claim it alongside the failure
+    // record, then use one stable provider key even if the response is lost.
+    const at = Date.now();
+    if (!await docs.recordDelivery(docId, { bounced: signer.id, rev, round, at })) return;
+    let sent = false;
     try {
-      await options.links.mailer.send({
-        to: sender,
-        subject: `${name} didn’t get ${title}`,
-        ...(await letter(doc.brand, oneLiner(doc.from.name), {
-          preview: `The email to ${signer.email} came back.`,
-          lead: [`The email to ${name} at ${signer.email} came back, so they haven’t seen ${title}.`, "If the address is wrong, correct it and send it again. If it’s right, copy the link and send it to them another way."],
-          card: { title, from: oneLiner(doc.from.name) },
-          button: { label: "Open the agreement", href: `${publicUrl}/business/d/${docId}` },
-          foot: "Sent with YesDoc.",
-        })),
-      });
-    } catch {
+      const sender = await senderEmail(docId, doc);
+      if (sender && options.links && normalEmail(sender) !== normalEmail(signer.email)) {
+        const title = oneLiner(doc.title), name = oneLiner(signer.name);
+        await options.links.mailer.send({
+          to: sender,
+          idempotencyKey: hashOf(JSON.stringify(["delivery-notice", docId, rev, signer.id, round])),
+          subject: `Email to ${name} came back — ${title}`,
+          ...(await letter(doc.brand, oneLiner(doc.from.name), {
+            preview: `The email to ${signer.email} came back.`,
+            lead: [`The email to ${name} at ${signer.email} came back.`,
+              "Check the address before retrying. You can also share the agreement link directly."],
+            card: { title, from: oneLiner(doc.from.name) },
+            button: { label: "Check delivery", href: `${publicUrl}/business/d/${docId}#delivery` },
+            foot: "Sent with YesDoc.",
+          })),
+        });
+      }
+      sent = true;
+    } catch (problem) {
       log("yesdoc.delivery.bounce_notice_failed");
+      throw problem; // Ask the provider to retry. Never log the address or error.
+    } finally {
+      await docs.recordDelivery(docId, { noticeFor: signer.id, rev, round, at, sent });
     }
   }
 
@@ -2993,7 +3010,7 @@ export function createApp(options: AppOptions) {
   /** The daily run. Every row is read against the agreement as it stands, so a missed or repeated run sends nothing extra. */
   async function runReminders() {
     const started = Date.now(), at = now(), tomorrow = dueAfter(at, 1);
-    // The host stops a request at 30 seconds. What is left over stays due.
+    // Keep scheduled batches short. What is left over stays due.
     while (Date.now() - started < 15_000) {
       const due = await docs.claimReminders(at.toISOString(), tomorrow, 8);
       if (!due.length) return;
@@ -3337,6 +3354,9 @@ export function createApp(options: AppOptions) {
     const { cc: _cc, ...shared } = doc;
     // Preserve the stored lifecycle status. A deadline can pass without a write.
     const expired = !state.withdrawn && state.status !== "signed" && isExpired(doc, now());
+    const checkDelivery = business && options.links && !closedToSigning(doc, state);
+    const delivery = checkDelivery ? await docs.delivery(docId) : undefined;
+    const failed = delivery && failedInvites(doc, state, delivery);
     const inProgress = state.status === "frozen" && state.version?.signatures.length ? state.version : undefined;
     const fixed = inProgress ? await service.version(docId, inProgress.n) : undefined;
     const description = state.withdrawn ? "The sender withdrew this agreement. It cannot be signed."
@@ -3351,7 +3371,14 @@ export function createApp(options: AppOptions) {
       status: state.status,
       revision: state.rev,
       ...(business ? { scheduling: state.scheduling ?? [] } : {}),
-      ...(business && options.links && !closedToSigning(doc, state) ? { reminders: remindersSaid(currentReminders(await docs.reminders(docId), doc, state, await docs.delivery(docId))) } : {}),
+      ...(checkDelivery ? { reminders: remindersSaid(currentReminders(await docs.reminders(docId), doc, state, delivery)) } : {}),
+      ...(failed?.length ? { deliveryIssue: {
+        documentId: docId,
+        bounced: failed.every(s => cameBack(delivery, s.id)),
+        signers: failed.map(s => ({ id: s.id, name: s.name, email: s.email })),
+        page: `${publicUrl}/business/d/${docId}#delivery`,
+        about: "Check the address before retrying. For a correction, prepare a revision for the sender to review. Never send a reminder to a failed address.",
+      } } : {}),
       ...(business && options.links && state.signed ? { paymentReminders: await payReminding(docId, await docs.payReminders.get(docId)) } : {}),
       document: business ? doc : { ...shared, signers: doc.signers.map(maskSigner) },
       ...(inProgress && fixed ? { signingProgress: {
@@ -5005,7 +5032,7 @@ export function createApp(options: AppOptions) {
         copies: frozen ? await copyPanel(store, service, state, frozen, ctx.url.searchParams.get("copyVersion"), Boolean(options.links && !options.demo), ctx.email)
           .catch(() => html`<p class="notice error">Signed copy history is unavailable. Reload before resending.</p>`) : undefined,
         failed,
-        bounced: Boolean(delivery?.bounces),
+        bounced: failed.every(s => cameBack(delivery, s.id)),
         waitToRemind: !reserveReminder(delivery, undefined, { at: now().toISOString(), rev: state.rev, retry: !!failed.length }),
         signedFor: frozen?.to.name,
         proposedTotal: state.change && partial?.parts.some(p => p.kind === "lines")
@@ -6430,6 +6457,8 @@ export function createApp(options: AppOptions) {
           const delivery = await docs.delivery(m[1]!);
           if (delivery?.rev !== state.rev || retry !== String(state.rev)) throw new HttpError(409, "The agreement changed. Review it before sending.");
           targets = targets.filter(s => delivery.failed.includes(s.id));
+        } else if (failedInvites(doc, state, await docs.delivery(m[1]!)).length) {
+          throw new HttpError(409, "An email failed. Check delivery before sending again.");
         }
         if (!targets.length) return redirect(ctx, `/business/d/${m[1]}`);
         if (!sameReminderTargets(doc, targets, fields.has("signer") ? fields.getAll("signer") : undefined))

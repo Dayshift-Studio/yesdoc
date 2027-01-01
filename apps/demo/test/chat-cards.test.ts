@@ -28,7 +28,8 @@ async function setup(t: TestContext, mcpSigning?: "page") {
   const from = "Office <office@example.test>";
   const service = new SigningService({ store, now, sealKey: fileSealKey({ dir }), sender: mailCodeSender(mailer, { from }) });
   const connectorKey = "a-secret-just-for-this-local-test";
-  server.on("request", createApp({ service, store, mcpSigning, demo: false, docs: memoryDocIndex(), businessKey: "a-local-business-key", connectorKey, publicUrl, now, links: { mailer, from }, proposals: memoryProposals() }));
+  const docs = memoryDocIndex();
+  server.on("request", createApp({ service, store, mcpSigning, demo: false, docs, businessKey: "a-local-business-key", connectorKey, publicUrl, now, links: { mailer, from }, proposals: memoryProposals() }));
   let id = 0;
   const rpc = async (method: string, params: object = {}) => {
     const response = await fetch(publicUrl + "/mcp", {
@@ -55,7 +56,7 @@ async function setup(t: TestContext, mcpSigning?: "page") {
     assert.ok(!sent.isError, sent.content[0].text);
     return sent;
   };
-  return { rpc, call, service, propose, send, mailer, later: (hours: number) => { at = new Date(at.getTime() + hours * 3600_000); } };
+  return { rpc, call, service, docs, propose, send, mailer, later: (hours: number) => { at = new Date(at.getTime() + hours * 3600_000); } };
 }
 
 /** The served card in a frame, with a stand-in chat that can open it beside the conversation. */
@@ -216,6 +217,33 @@ test("a reminder goes only to a waiting signer, on a yes, for the version read, 
   assert.equal(mailer.sent[1]!.to, "sam@example.test");
   assert.equal((await remind()).structuredContent.code, "too_soon");
   assert.equal(mailer.sent.length, 2);
+});
+
+test("the sender can check a failed address in chat without giving it to the reader or sending a reminder", async t => {
+  const kit = await setup(t);
+  const { documentId, link } = (await kit.send("Wedding day coverage")).structuredContent;
+  kit.later(25);
+  await kit.docs.recordDelivery(documentId, { rev: 1, bounced: "sam", round: 0, at: Date.now() });
+  const refused = await kit.call("send_reminder", { documentId, revision: 1, confirmed: true });
+  assert.equal(refused.structuredContent.code, "delivery_failed");
+  const list = (await kit.call("list_documents"))._meta["yesdoc/card"];
+  assert.equal(list.rows[0].tone, "needs");
+  assert.equal(list.rows[0].remind, undefined);
+  const read = await kit.call("read_agreement", { link });
+  assert.ok(read.structuredContent?.view);
+  assert.doesNotMatch(JSON.stringify(read), /sam@example\.test|deliveryIssue|#delivery/);
+  const result = await kit.call("get_document", { documentId });
+  const card = await draw(t, kit, "get_document", result);
+  if (!card) return;
+  await card.app.locator(".delivery-issue").getByText(/sam@example\.test/).waitFor();
+  await card.button("Correct address").click();
+  await card.page.waitForFunction(() => (window as any).lastAction === "ui/message");
+  assert.deepEqual(card.said.map(([method]) => method), ["ui/update-model-context", "ui/message"]);
+  assert.match(card.said[0][1].content[0].text, /Do not send anything/);
+  assert.ok(card.said[0][1].content[0].text.includes(documentId));
+  assert.doesNotMatch(JSON.stringify(card.said), /sam@example|https?:/);
+  assert.deepEqual(card.calls, []);
+  assert.equal(kit.mailer.sent.length, 1);
 });
 
 test("the list shows what is out, reminds on the second press and picks one up in the chat", async t => {

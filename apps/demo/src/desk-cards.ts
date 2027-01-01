@@ -52,7 +52,7 @@ export function agreementRow(one: {
     one.declined ? ["declined", "Open"]
     : one.asks ? [one.asks === 1 ? "asked for something" : `${one.asks} requests waiting`, "Reply"]
     : one.term?.waiting ? [lower(one.term.what), "Decide"]
-    : failed.length ? [`email to ${names(failed)} didn’t go`, "Check"]
+    : failed.length ? [`check email for ${names(failed)}`, "Check"]
     : one.focus && !/ due today$/.test(one.focus) ? [one.focus, "Open"]
     : undefined;
   const plain =

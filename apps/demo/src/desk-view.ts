@@ -261,8 +261,9 @@ const SCRIPT = String.raw`
         // A reservation isn't a delivery receipt. Only claim success when
         // the server actually confirms it, including after a lost reply.
         if (attempts === reminded && data && data.code === "changed") note = "Signers changed. Nothing sent.";
+        if (attempts === reminded && data && data.code === "delivery_failed") note = "Check delivery. Nothing sent.";
         attempts[key] = data && !out.isError && data.reminded === true ? "Reminded"
-          : data && data.code === "changed" ? "Refresh list"
+          : data && (data.code === "changed" || data.code === "delivery_failed") ? "Refresh list"
           : data && data.code === "too_soon" ? "Recent attempt"
           : data && out.isError && data.reminded === false ? "Not sent" : "Unconfirmed";
       }, function () { attempts[key] = "Unconfirmed"; }).then(function () { if (attempts === reminded) paint(); });

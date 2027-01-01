@@ -61,6 +61,8 @@ export type AgreementView = {
   notes?: { summary?: string; at: Record<string, { flag: "attention" | "info"; note: string; n?: number; phrase?: string; ask?: string }[]> };
   /** Set when the sender is looking: the page is then a preview of what their client sees. */
   sender?: true;
+  /** Only an authenticated sender sees a failed invitation and its address. */
+  deliveryIssue?: { documentId: string; bounced: boolean; signers: { id: string; name: string; email: string }[]; page: string };
   /** Answers the sender does not allow, in sentences. */
   problems: string[];
   /** The answers as the server kept them. The page sends them back, changed. */
@@ -281,6 +283,9 @@ input[type=radio], input[type=checkbox] { accent-color: var(--hand); }
 .signed-by { margin: 4px 0 16px; padding-top: 8px; border-top: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #4a4a46)); }
 .signed-by .mark { display: block; width: 100%; max-width: 320px; aspect-ratio: 10 / 3; color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); border-bottom: 1px solid currentColor; }
 .signed-by p { margin: 4px 0 0; }
+.delivery-issue strong, .delivery-issue span { display:block; }
+.delivery-issue span { overflow-wrap:anywhere; margin:3px 0; }
+.delivery-issue button { font:inherit; font-weight:600; cursor:pointer; color:inherit; background:none; border:0; padding:10px 0 6px; margin-right:18px; text-decoration:underline; text-underline-offset:3px; }
 .notice, .closed, .problems { border-radius: var(--border-radius-md, 8px); padding: 8px 12px; margin: 0 0 12px; background: var(--color-background-secondary, light-dark(#f3f0e8, #2a2a28)); }
 .problems { background: var(--color-background-danger, light-dark(#fdece4, #3d2219)); }
 .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--color-border-secondary, light-dark(#e4e0d5, #333330)); }
@@ -1593,6 +1598,29 @@ const SCRIPT = `
     } else head.appendChild(el("p", "soft", [inWords(v.sub).replace(/^for /, "For "), revision, progress].filter(Boolean).join(" · ")));
     root.appendChild(head);
     if (v.closed && !receipt) root.appendChild(el("p", "closed", v.closed));
+    if (v.sender && v.deliveryIssue && !v.closed) {
+      var issue = el("section", "notice delivery-issue");
+      issue.appendChild(el("strong", "", v.deliveryIssue.bounced ? "Email returned" : "Delivery unconfirmed"));
+      v.deliveryIssue.signers.forEach(function (one) {
+        issue.appendChild(el("span", "", one.name + " · " + one.email));
+      });
+      var correct = el("button", "", "Correct address");
+      correct.type = "button";
+      correct.onclick = function () {
+        correct.disabled = true;
+        sayInChat("Help me correct the invitation address.", "Check delivery again with get_document for " + v.deliveryIssue.documentId + ". Ask for the correct address, then show me the revision for review. Do not send anything.").then(function () {
+          correct.disabled = false;
+        }, function () {
+          correct.replaceWith(el("span", "", "Ask in chat to correct the address."));
+          size();
+        });
+      };
+      var check = el("button", "", "Review delivery ↗");
+      check.type = "button";
+      check.onclick = function () { openUrl(v.deliveryIssue.page); };
+      issue.append(correct, check);
+      root.appendChild(issue);
+    }
     var contents = receipt ? el("div", "terms") : root;
     if (v.review && v.review.changes && v.review.changes.length && !v.closed) {
       var delta = el("details", "revision");

@@ -84,7 +84,7 @@ export type ConnectorOptions = {
   /** Answers a client's ask for the business: in words, or by making the change they wrote out (and telling the client). */
   answerAsk?: (docId: string, r: number, how: "reply" | "accept", note?: string, reviewedHead?: string) => Promise<{ did: "replied" | "revised" | "proposed"; mailed?: boolean }>;
   /** Emails the signers who are up next again. "too_soon": they were emailed within the last day. */
-  remind?: (docId: string, rev: number, signerIds?: string[]) => Promise<{ who: string[]; recipients: string[]; mailed: boolean } | "too_soon" | "nobody" | "changed">;
+  remind?: (docId: string, rev: number, signerIds?: string[]) => Promise<{ who: string[]; recipients: string[]; mailed: boolean } | "too_soon" | "nobody" | "changed" | "delivery_failed">;
   /** Where people sign: "page" serves a card that can't ask for a signing code. */
   mcpSigning?: "page" | "card";
   /** Payment reminders on a signed agreement. Without `save`, what turning them on would do. */
@@ -2260,6 +2260,7 @@ export function createConnector(options: ConnectorOptions) {
         const asking = rows.filter((row) => row.asksWaiting).length;
         const deciding = rows.filter((row) => row.termNews?.waiting).length;
         const notes = [
+          ...(rows.some(r => r.outstanding.some(s => s.deliveryFailed)) ? ["Check failed invitation addresses with get_document. Offer a correction for review. Do not send reminders to those addresses."] : []),
           ...(asking ? [`${asking} ${asking === 1 ? "agreement has" : "agreements have"} client asks waiting (asksWaiting). Read them with get_document, tell the person, and answer with answer_ask once they say what to say.`] : []),
           ...(rows.some((row) => /declined/.test(row.status)) ? ["A signer declined an agreement. Their reason is in get_document. It can be revised or withdrawn."] : []),
           ...(deciding ? [`${deciding} ${deciding === 1 ? "agreement has" : "agreements have"} a client request to renew or end early waiting (termNews). Tell the person and give them the review link from get_document. Only they can approve or decline.`] : []),
@@ -2353,6 +2354,7 @@ export function createConnector(options: ConnectorOptions) {
         const done = await options.remind(id, state.rev, args.signerIds as string[] | undefined);
         if (done === "changed") return refused("Nothing sent. Call list_documents, confirm who is up next and pass their signerIds.", { code: "changed", reminded: false });
         if (done === "nobody") return refused(declinedAsk(state) ? "Nothing sent. A signer declined this agreement. Revise it or withdraw it." : "Nothing sent. The signer who is next asked for a change. Answer that first.", { code: "paused", reminded: false });
+        if (done === "delivery_failed") return refused("Nothing sent. An invitation failed. Check the address with get_document before retrying.", { code: done, reminded: false, page: pageOf(id) + "#delivery" });
         if (done === "too_soon") return refused("Nothing sent. Wait 24 hours between reminders. An email was already attempted or is in progress.", { code: "too_soon", reminded: false });
         const who = inList(done.who);
         return drawn(said(done.mailed ? `Reminder emailed to ${who}.` : `The email to ${who} couldn't be confirmed. Check the address with the person. Do not send it again now.`,
@@ -2519,9 +2521,13 @@ export function createConnector(options: ConnectorOptions) {
         if (event && !resolved) return refused("Event unavailable for this account. Check list_documents for pending requests.");
         const id = resolved?.docId ?? idOf(ref);
         await theirs(id, owner);
-        const body = { ...await options.read(id, since), documentId: id,
-          ...(resolved?.ask ? { eventAsk: resolved.ask } : {}) };
-        return said(JSON.stringify(body, null, 2), { ...body, view: await options.tried(id) });
+        const details = await options.read(id, since);
+        const body = { ...details, documentId: id, ...(resolved?.ask ? { eventAsk: resolved.ask } : {}) };
+        const view = await options.tried(id);
+        if (details.deliveryIssue && view.sender && !view.closed && view.senderRevision === details.revision) {
+          view.deliveryIssue = details.deliveryIssue as AgreementView["deliveryIssue"];
+        }
+        return said(JSON.stringify(body, null, 2), { ...body, view });
       }
       case "try_answers": {
         // The desk handles explicit reader calls. Never fall back to the sender

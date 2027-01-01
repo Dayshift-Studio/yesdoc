@@ -9,7 +9,11 @@ const TOLERANCE = 5 * 60;
 const LOST = new Set(["email.bounced", "email.failed", "email.suppressed"]);
 
 /** Which signing email this is. The signer's id is hashed, since a tag can't hold every character an id can. */
-export const signingTags = (docId: string, rev: number, signerId: string) => ({ doc: docId, rev: String(rev), signer: signerTag(signerId) });
+export const signingTags = (docId: string, rev: number, signerId: string, round = 0) => ({
+  doc: docId, rev: String(rev), signer: signerTag(signerId),
+  // No round on the first attempt also matches existing messages in flight.
+  ...(round ? { round: String(round) } : {}),
+});
 export const signerTag = (signerId: string) => createHash("sha256").update(signerId).digest("hex").slice(0, 24);
 
 /** Whether Resend sent this body, now. */
@@ -27,12 +31,13 @@ export function fromResend(secret: string, headers: Record<string, string | stri
 }
 
 /** The signing email that was lost, or nothing when this is about anything else. */
-export function lostInvite(body: string): { docId: string; rev: number; signer: string } | undefined {
+export function lostInvite(body: string): { docId: string; rev: number; signer: string; round: number } | undefined {
   let event: any;
   try { event = JSON.parse(body); } catch { return; }
   const tags = event?.data?.tags;
   if (!LOST.has(event?.type) || !tags) return;
   const { doc, rev, signer } = tags;
   if (typeof doc !== "string" || !/^[\w-]{22}$/.test(doc) || !/^\d{1,6}$/.test(String(rev)) || !/^[0-9a-f]{24}$/.test(String(signer))) return;
-  return { docId: doc, rev: Number(rev), signer: String(signer) };
+  if (tags.round !== undefined && (typeof tags.round !== "string" || !/^[1-9]\d{0,8}$/.test(tags.round))) return;
+  return { docId: doc, rev: Number(rev), signer: String(signer), round: Number(tags.round ?? 0) };
 }
