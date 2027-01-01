@@ -45,8 +45,9 @@ async function draw() {
   let read;
   try {
     const response = await fetch(slot.dataset.src, { headers: { accept: "application/json" } });
+    // An error from the host rather than from YesDoc is not JSON.
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error);
     read = await response.json();
-    if (!response.ok) throw new Error(read.error || "YesDoc couldn't read this agreement just now.");
   } catch (problem) {
     slot.replaceChildren(el("p", "plain-read-wait", problem.message || "YesDoc couldn't read this agreement just now. Reload the page to try again."));
     return;
