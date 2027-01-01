@@ -2259,7 +2259,7 @@ export function createApp(options: AppOptions) {
       read = await plain.of(doc);
     } catch (problem) {
       log("yesdoc.plain.read_failed");
-      return send(ctx, 503, "application/json; charset=utf-8", JSON.stringify({ error: "YesDoc couldn't read this agreement just now. Reload the page to try again." }));
+      return send(ctx, 503, "application/json; charset=utf-8", JSON.stringify({ error: "Summary unavailable. Try again." }), { "Cache-Control": "private, no-store" });
     }
     if (!read) throw new HttpError(404, "This install writes no plain reads.");
     const { key: _key, ...shown } = read;
@@ -2275,7 +2275,7 @@ export function createApp(options: AppOptions) {
     if (!read) {
       if (savedOnly) return {};
       plain.of(doc).catch(() => {});
-      return { plainRead: { about, status: "Being written now; it shows on the page within a few seconds." } };
+      return { plainRead: { about, status: "Preparing the summary. You can keep reviewing the agreement." } };
     }
     const { key: _key, ...shown } = read;
     return { plainRead: { about, ...shown } };

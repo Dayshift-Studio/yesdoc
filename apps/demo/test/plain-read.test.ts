@@ -271,7 +271,8 @@ test("both sides see the same read: the sender's page, the signer's page, and th
   const otherId = /\/business\/d\/([\w-]{22})/.exec(again.headers.get("location") ?? "")![1]!;
   const busy = await fetch(`${other.base}/d/${otherId}/plain-read.json`);
   assert.equal(busy.status, 503);
-  assert.match(((await busy.json()) as any).error, /Reload the page/);
+  assert.equal(((await busy.json()) as any).error, "Summary unavailable. Try again.");
+  assert.match(busy.headers.get("cache-control")!, /no-store/);
   await fetch(`${other.base}/d/${otherId}/plain-read.json`);
   assert.equal(failing.calls.length, 2);
 });
@@ -297,9 +298,39 @@ test("recipient review keeps chat links out of signing and skips empty summary c
   const page = await browser.newPage();
   page.setDefaultTimeout(6000);
   const summary = { summary: "Weekly cleaning for one year.", signer: { name: "Maya Chen", notes: [] as typeof FIRST.signer }, sender: { name: "Northside Cleaning", notes: [] } };
-  await page.route("**/plain-read.json", (route: any) => route.fulfill({ json: summary }));
+  let requests = 0;
+  let resume!: () => void;
+  const hold = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/plain-read.json", async (route: any) => {
+    switch (++requests) {
+      case 1: return route.fulfill({ status: 504, contentType: "text/html", body: "<h1>upstream failed</h1>" });
+      case 2: return route.fulfill({ json: { error: "Internal provider message" } });
+      case 3: return route.abort();
+      case 4: await hold;
+    }
+    return route.fulfill({ json: summary });
+  });
   await page.goto(url + "?edit=1#private");
+  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  await retry.waitFor();
+  assert.equal(await page.locator("#plain-read").innerText(), "Summary unavailable. Try again");
+  const picked = page.locator('#picks input[type="checkbox"]').first();
+  await picked.check();
+  for (let i = 0; i < 2; i++) {
+    await retry.click();
+    await retry.waitFor();
+    assert.equal(await page.locator("#plain-read").innerText(), "Summary unavailable. Try again");
+    assert.ok(await picked.isChecked());
+  }
+  await retry.click();
+  await page.getByRole("button", { name: "Retrying…" }).waitFor();
+  assert.equal(requests, 4);
+  assert.ok(await picked.isChecked());
+  resume();
   await page.waitForSelector("#plain-read.ready");
+  assert.ok(await picked.isChecked());
+  assert.equal(requests, 4);
+  assert.equal(page.url(), url + "?edit=1#private");
   for (const width of [320, 390, 1100]) {
     await page.setViewportSize({ width, height: 760 });
     assert.equal(await page.locator(".plain-side").count(), 0);
