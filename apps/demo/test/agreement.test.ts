@@ -1613,8 +1613,13 @@ test("in a browser, a card that cannot reach the server says so instead of sitti
     (document.getElementById("app") as HTMLIFrameElement).srcdoc = html;
   }, { first, html: AGREEMENT_HTML });
   const app = page.frameLocator("#app");
-  await app.locator('input[name="on.album"]').check();
+  // A fast rejection redraws the original checkbox before check() can verify
+  // its transient state. Click once and check the restored choice instead.
+  const album = app.locator('input[name="on.album"]');
+  assert.equal(await album.isChecked(), false);
+  await album.click();
   await app.getByText("Tool calls from this app are not allowed. Try again, or open the page.").waitFor();
+  assert.equal(await album.isChecked(), false);
   assert.equal(await app.getByRole("button", { name: "Open the page instead" }).count(), 1);
 });
 
