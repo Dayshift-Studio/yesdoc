@@ -236,6 +236,13 @@ test("the sender can check a failed address in chat without giving it to the rea
   const card = await draw(t, kit, "get_document", result);
   if (!card) return;
   await card.app.locator(".delivery-issue").getByText(/sam@example\.test/).waitFor();
+  await card.app.getByText("Email returned", { exact:true }).waitFor();
+  assert.equal(await card.button(/client’s page/).count(), 0);
+  assert.equal(await card.app.locator(".foot button:not(.plain)").innerText(), "Correct address");
+  assert.ok(await card.app.locator("body").evaluate((b: HTMLElement) => b.scrollWidth <= b.clientWidth));
+  await card.app.getByText("Agreement details").click();
+  await card.app.getByText("Photography", { exact:true }).waitFor();
+  await card.app.getByText("Agreement details").click();
   await card.button("Correct address").click();
   await card.page.waitForFunction(() => (window as any).lastAction === "ui/message");
   assert.deepEqual(card.said.map(([method]) => method), ["ui/update-model-context", "ui/message"]);
