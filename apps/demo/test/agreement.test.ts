@@ -388,7 +388,8 @@ test("Form Studio restores the correct filename and PDF after undoing a same-cli
   await preview("First.pdf", first, () => page.getByRole("button", { name: "Undo" }).click());
   await preview("Updated.pdf", updated, replace);
   const paper = revision.getPage(0).getCropBox();
-  const ratio = await page.locator(".fe-sheet canvas").first().evaluate((c: HTMLCanvasElement) => c.width / c.height);
+  // The unrotated second page can finish first. Wait for the canvas on page one.
+  const ratio = await page.locator(".fe-sheet").first().locator("canvas").evaluate((c: HTMLCanvasElement) => c.width / c.height);
   assert.ok(Math.abs(ratio - paper.height / paper.width) < 0.01, "a turned page is laid out the way it reads");
   assert.match([await swap.innerText(), await swap.getAttribute("title")].join(" "), /same client/i);
   assert.equal(studio.sends(), 0);
