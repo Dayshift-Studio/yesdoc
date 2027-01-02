@@ -11,6 +11,7 @@ button.plain.clause-icon:focus-visible { outline:2px solid currentColor; }
 .row:has(> .clause-icon) > .amount { margin-left:auto; }
 .row > .clause-icon { flex:none; margin:-6px -7px -6px -4px; }
 .clause-updated { display:table; width:fit-content; font-size:11px; font-weight:650; color:light-dark(#17533d,#abf4d1); background:light-dark(#e2f4ea,#163c30); border-radius:5px; margin:2px 0 4px; padding:1px 6px; }
+.row .clause-updated { margin:4px 0 0; }
 .clause-post, .clause-editor { text-align:left; font:400 13px/1.45 var(--font-sans,system-ui,sans-serif); margin:8px 0 12px; clear:both; overflow-wrap:anywhere; }
 .clause-post { border-left:2px solid var(--rule); padding-left:10px; }
 .clause-post summary { font-weight:600; cursor:pointer; }
@@ -30,7 +31,11 @@ export const CLAUSE_SCRIPT = String.raw`
     if (!item.id || !view.review || view.closed || view.sender || demoMode) return;
     var id = item.id, rev = view.review.revision, link = publicLink(view.link);
     var line = target.classList.contains("row"), what = line ? target.firstElementChild : target;
-    if ((view.review.updated || []).indexOf(id) >= 0) what.prepend(el("span", "clause-updated", "Updated"));
+    if ((view.review.updated || []).indexOf(id) >= 0) {
+      var badge = el("span", "clause-updated", "Updated");
+      // Keep the price level with the first line of the item, even on phones.
+      if (line) what.appendChild(badge); else what.prepend(badge);
+    }
     var title = String(item.text || item.ask || item.title || "this section").slice(0, 90);
     var bubble = el("button", "plain clause-icon");
     bubble.type = "button";

@@ -1153,7 +1153,16 @@ test("Erin pastes just a link, drafts a wider gate, reopens the approved revisio
   assert.match(await page.locator(".revision").innerText(), /36-inch.*48-inch/);
   assert.deepEqual(revised.view.review.updated, ["gate"]);
   assert.equal(await page.locator(".clause-updated").count(), 1);
-  assert.equal(await page.locator(".row").filter({ hasText:"48-inch gate with latch" }).locator(".clause-updated").count(), 1);
+  const revisedGate = page.locator(".row").filter({ hasText: "48-inch gate with latch" });
+  assert.equal(await revisedGate.locator(".clause-updated").count(), 1);
+  for (const width of [360, 720]) {
+    await page.setViewportSize({ width, height: 860 });
+    const [name, price, badge] = await Promise.all([
+      revisedGate.getByText("48-inch gate with latch", { exact: true }).boundingBox(),
+      revisedGate.locator(".amount").boundingBox(), revisedGate.locator(".clause-updated").boundingBox(),
+    ]);
+    assert.ok(Math.abs(name!.y - price!.y) < 5 && badge!.y > name!.y, "price aligns with its item, above the revision badge");
+  }
   assert.equal(await page.locator(".clause-post").count(), 0);
   assert.equal(await page.getByText(/Waiting for a reply/).count(), 0);
   assert.doesNotMatch((await page.locator(".row").allTextContents()).join(" "), /36-inch/);
@@ -1368,8 +1377,10 @@ test("in a browser, the page draws the agreement, asks the host for new totals o
     venue.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await app.locator("#root:not(.busy)").waitFor();
-  assert.equal(await app.getByLabel("Where is it?").inputValue(), "A new venue");
-  await app.getByLabel("Where is it?").blur();
+  const venueInput = app.getByRole("textbox", { name: "Where is it?", exact: true });
+  assert.equal(await venueInput.inputValue(), "A new venue");
+  assert.equal(await app.getByRole("button", { name: "Ask in chat about Where is it?", exact: true }).count(), 1);
+  await venueInput.blur();
   await app.locator(".totals .total").filter({ hasText: "$3,650.00" }).waitFor();
   const calls = await page.evaluate(() => (window as any).calls);
   assert.ok(calls.every((call: any) => call.name === "try_answers" && call.arguments.link === link));
@@ -1559,7 +1570,8 @@ test("in a browser, a second signer reviews the first signer's frozen terms and 
   await app.getByRole("button", { name: "Sign here" }).click();
   await app.getByText(/Another signer has signed this version/).waitFor();
   assert.match(await app.locator("body").innerText(), /Where is it\?\s*The Lakeside Hall/);
-  assert.equal(await app.getByLabel("Where is it?").count(), 0);
+  assert.equal(await app.getByRole("textbox", { name: "Where is it?", exact: true }).count(), 0);
+  assert.equal(await app.getByRole("button", { name: "Ask in chat about Where is it?", exact: true }).count(), 1);
   assert.match(await app.locator("body").innerText(), /1 of 2 signed/);
   assert.equal(await app.locator('input[name="ack.ack-cancel"]').isChecked(), false);
   assert.equal(await app.locator('input[name="agree"]').count(), 0);
