@@ -11,11 +11,13 @@ import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore 
 import { createApp } from "../src/app.ts";
 import { memoryDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
+import { homeExamples, sampleForSelf } from "../src/home-examples.ts";
 import { PREVIEW_HTML } from "../src/preview-view.ts";
 
 // The iframe runs the shipped resource. Only the host transport is simulated.
 // Every draft, revision, price and review comes from the local YesDoc MCP endpoint.
-async function widget(t: TestContext, native = false, compact = false, listing = false) {
+async function widget(t: TestContext, native = false, compact = false, fixture: boolean | "quote" = false) {
+  const listing = fixture === true;
   let chromium;
   try {
     const found = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
@@ -65,7 +67,9 @@ async function widget(t: TestContext, native = false, compact = false, listing =
     const found = await call("list_templates", { query: "Listing" });
     return call("upload_form", { template: found.structuredContent.templates[0].name });
   }
-  const initial = listing ? await openListing() : await call("start_draft", {
+  const initial = fixture === "quote"
+    ? await call("check_document", { document: sampleForSelf("photo", "2026-12-13") })
+    : listing ? await openListing() : await call("start_draft", {
     fields: { title: "Backyard fence", from: { name: "West End Fence" }, to: { name: "Barb McLeod" }, currency: "CAD", signers: [{ id: "barb", name: "Barb McLeod", email: "barb@example.test" }] },
     moves: [
       { op: "add_part", part: { kind: "text", id: "scope", text: "Remove the old fence." } },
@@ -80,7 +84,7 @@ async function widget(t: TestContext, native = false, compact = false, listing =
       ] } },
     ],
   });
-  if (!listing) assert.equal(initial.structuredContent?.ready, true, initial.content[0].text);
+  if (!fixture) assert.equal(initial.structuredContent?.ready, true, initial.content[0].text);
   const draftId = initial.structuredContent.draftId;
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -121,8 +125,8 @@ async function widget(t: TestContext, native = false, compact = false, listing =
   const read = async () => (await call("read_draft", { draftId })).structuredContent;
   const fits = async () => assert.ok(await app.locator("body").evaluate((body: HTMLElement) => body.scrollWidth <= body.clientWidth));
   const deliver = (data: object) => page.evaluate((data: object) => (window as any).deliver(data), data);
-  await button(listing ? "View original" : "View latest draft").waitFor();
-  if (!compact && !listing) {
+  await button(fixture === "quote" ? "Try options" : listing ? "View original" : "View latest draft").waitFor();
+  if (!compact && !fixture) {
     await button("View latest draft").click();
     await total("$4,950.00");
     assert.deepEqual(calls.splice(0), [{ name: "read_draft", args: { draftId } }]);
@@ -851,6 +855,77 @@ test("a direct upload stays compact through blocked PDF requests, retry and repl
   assert.equal(await native.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "light");
   assert.equal(await native.evaluate(() => (window as any).reported), reported);
   await native.close();
+});
+
+test("the three website quotes can be tried in chat with the same totals and deposits, without a write", async t => {
+  const w = await widget(t, true, true, "quote");
+  if (!w) return;
+  const { app, button, call, calls, deliver, fits, mailer } = w;
+  const schema = (await call("get_schema", {})).structuredContent;
+  assert.match(schema.workflows.firstQuote, /check_document.*Never save or send/);
+  const money = (v: number) => v.toLocaleString("en-CA", { style: "currency", currency: "CAD" });
+  const sample = homeExamples().cases;
+  for (const item of sample) {
+    const document = sampleForSelf(item.slug, "2026-12-13");
+    const checked = await call("check_document", { document });
+    assert.ok(checked._meta?.["yesdoc/options"], checked.content[0].text);
+    assert.equal((await call("validate_document", { document }))._meta, undefined);
+    await deliver(checked);
+    await button("Try options").click();
+    const packages = app.getByRole("radio");
+    const extra = app.getByRole("checkbox");
+    assert.ok(await packages.nth(1).isChecked());
+    for (const [index, tier] of ["base", "plus"].entries()) {
+      await packages.nth(index).check();
+      for (const add of [false, true]) {
+        await extra.setChecked(add);
+        const variant = item.choices[tier + Number(add)]!;
+        assert.equal(await app.locator(".total > span:last-child").innerText(), money(variant.amount));
+        assert.equal(await app.locator(".lines").nth(1).locator("tr:first-child td:last-child").innerText(), money(variant.deposit));
+        await fits();
+      }
+    }
+    await button("Collapse").click();
+    await deliver(checked);
+    assert.equal(await app.locator(".card-amount strong").innerText(), money(item.choices.plus1!.amount));
+    await button("Try options").click();
+    assert.ok(await extra.isChecked());
+    await deliver({ structuredContent: checked.structuredContent });
+    await fits();
+    assert.ok(await extra.isChecked(), "a replay without metadata keeps the same selections");
+    const tag = app.locator(".try-line .tag");
+    assert.ok((await tag.boundingBox()).height < 26, "the optional label fits on one line");
+    assert.equal(await button("Review and send").count(), 0);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(mailer.sent.length, 0);
+});
+
+test("another quote's prices, a quantity range or too many combinations fall back to a plain preview", async t => {
+  const w = await widget(t, false, true, "quote");
+  if (!w) return;
+  const { app, button, call, deliver } = w;
+  const document = sampleForSelf("fence", "2026-12-13")!;
+  const priced = await call("check_document", { document });
+  const other = await call("check_document", { document: { ...document, tax: { label: "GST", bps: 500 } } });
+  await deliver({ ...priced, _meta: other._meta });
+  await button("View details").click();
+  assert.equal(await app.locator("input").count(), 0);
+  await deliver(other);
+  await button("Try options").click();
+  await app.getByRole("checkbox").check();
+  assert.equal(await app.locator(".total > span:last-child").innerText(), "$5,197.50");
+  assert.equal(await app.locator(".lines").nth(1).locator("tr:first-child td:last-child").innerText(), "$1,299.38");
+  const scope = document.parts.find(p => p.kind === "lines")!;
+  scope.items[2]!.qtyRange = { min: 1, max: 3 };
+  const variable = await call("check_document", { document });
+  assert.ok(variable.structuredContent.preview);
+  assert.equal(variable._meta, undefined);
+  delete scope.items[2]!.qtyRange;
+  for (const id of ["a", "b", "c"]) scope.items.push({ id, text: id, kind: "optional", qty: 1, unitCents: 500 });
+  const many = await call("check_document", { document });
+  assert.ok(many.structuredContent.preview);
+  assert.equal(many._meta, undefined);
 });
 
 test("standalone checks and proposals share a compact card and only the matching sender's brand", async t => {

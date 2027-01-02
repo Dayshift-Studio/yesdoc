@@ -61,6 +61,31 @@ export async function holdsReminders(docs: DocIndex) {
   assert.equal(await retry(6), false);
   assert.equal(await retry(7), true);
   assert.equal(await docs.reserveReminder("due", { rev: 2, at: after(60) }), false);
+
+  // The provider can report failure before the mailer finishes, in parallel
+  // on two workers. Only the worker that claimed it should notify the sender.
+  const bounced = { rev: 1, bounced: "a", at: 10_000, round: 0 };
+  const claims = await Promise.all([docs.recordDelivery("never", bounced), docs.recordDelivery("never", bounced)]);
+  assert.deepEqual(claims.sort(), [false, true]);
+  await docs.recordDelivery("never", { rev: 1, attempted: ["a", "b"], failed: [] });
+  assert.deepEqual((await docs.delivery("never"))?.failed, ["a"]);
+  assert.equal(await docs.recordDelivery("never", { ...bounced, at: 11_000 }), false);
+  assert.equal(await docs.recordDelivery("never", { ...bounced, at: 400_000 }), true, "worker stopped during the notice");
+  assert.equal(await docs.recordDelivery("never", { rev: 1, noticeFor: "a", round: 0, at: 10_000, sent: true }), false);
+  assert.equal(await docs.recordDelivery("never", { rev: 1, noticeFor: "a", round: 0, at: 400_000, sent: true }), true);
+  assert.equal(await docs.recordDelivery("never", { ...bounced, at: 800_000 }), false);
+  assert.equal((await docs.delivery("never"))?.bounces, 1);
+
+  const retryReceipt = { rev: 1, attempted: ["a"], failed: [], rounds: [{ signer: "a", round: 1 }] };
+  await docs.recordDelivery("never", retryReceipt);
+  assert.equal(await docs.recordDelivery("never", bounced), false, "late first bounce");
+  assert.deepEqual((await docs.delivery("never"))?.failed, []);
+  assert.equal(await docs.recordDelivery("never", { ...bounced, round: 1 }), true);
+  await docs.recordDelivery("never", retryReceipt);
+  assert.deepEqual((await docs.delivery("never"))?.failed, ["a"], "late acceptance cannot undo a bounce");
+  await docs.recordDelivery("never", { rev: 2, attempted: ["b"], failed: [] });
+  assert.equal(await docs.recordDelivery("never", { ...bounced, round: 1 }), false);
+  assert.deepEqual(await docs.delivery("never"), { rev: 2, failed: [] }, "a new revision starts clean");
 }
 
 /** The same for the payment reminders. */

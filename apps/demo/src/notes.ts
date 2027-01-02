@@ -322,7 +322,7 @@ export type ReaderNotesOptions = {
   /** Where assistants connect. Defaults to publicUrl. */
   connectorUrl?: string;
   /** A document as data, as a link holder sees it. */
-  read: (docId: string, snapshot: { doc: Doc; state: DocState }) => Promise<Record<string, unknown> & { changed?: { changes: { say: string }[] } }>;
+  read: (docId: string, snapshot: { doc: Doc; state: DocState }) => Promise<Record<string, unknown> & { changed?: { changes: { say: string; at?: string; change?: string }[] } }>;
   /** The sender's brand as the card draws it, from the sha the document carries. */
   look?: (sha: string | undefined) => Promise<BrandLook | undefined>;
   /** Signing from the card in the reader's chat. Left out, the card sends the reader to their page to sign. */
@@ -457,7 +457,9 @@ export function createReaderNotes(options: ReaderNotesOptions) {
               text: ask.text,
               ...(ask.about ? { about: ask.about } : {}),
               at: ask.at,
-              answer: !ask.answered ? "waiting" : ask.answered.how === "replied" ? { replied: ask.answered.note } : "rev" in ask.answered ? { madeInRevision: ask.answered.rev } : ask.answered.how,
+              answer: !ask.answered ? "waiting" : ask.answered.how === "replied" ? { replied: ask.answered.note }
+                : ask.answered.how === "revised" ? { madeInRevision: ask.answered.rev }
+                : ask.answered.how === "proposed" ? { proposedInRevision: ask.answered.rev } : ask.answered.how,
             })),
           }
         : {}),
@@ -579,6 +581,11 @@ export function createReaderNotes(options: ReaderNotesOptions) {
     const frozen = review?.frozen ?? (fixed ? await service.version(docId, fixed.n) : undefined);
     const view = previewDoc(doc, frozen ? answersOf(doc, frozen) : given, frozen?.n ?? state.lastN + 1, reviewPayments(state, frozen));
     const ticks = view.todo.filter((p) => p.at.startsWith("ack."));
+    // Only the conversation already visible to every holder of this link.
+    // A new revision may reuse an id for a different clause.
+    const comments = side !== "reader" || over ? [] : state.asks.flatMap(ask =>
+      !ask.signerId && ask.rev === state.rev && ask.about && (!ask.answered || ask.answered.how === "replied")
+        ? [{ at: ask.about, question: ask.text, ...(ask.answered ? { reply: ask.answered.note } : {}) }] : []);
     // The reader's own notes come along when the private link is what was given.
     const noted = side === "reader" ? await shown(docId, key, doc, state.rev) : undefined;
     const at: Record<string, { flag: "attention" | "info"; note: string; n: number; phrase?: string; ask?: string }[]> = {};
@@ -633,6 +640,7 @@ export function createReaderNotes(options: ReaderNotesOptions) {
         revision: state.rev,
         currency: doc.currency,
         waiting: state.asks.filter(ask => !ask.signerId && !ask.answered).length,
+        ...(comments.length ? { comments } : {}),
       } } : {}),
       answers: view.answers,
       todo: over ? [] : view.todo.filter((p) => !p.at.startsWith("ack.")),
@@ -1040,8 +1048,17 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       const body = await forAssistant(at.docId, at.key, snapshot, true);
       const view = await tried(at.docId, {}, "reader", at.key, snapshot);
       const { agreement, ...mine } = body;
-      if (view.review && !view.closed && agreement.changed?.changes.length)
-        view.review.changes = agreement.changed.changes.map(change => change.say);
+      if (view.review && !view.closed && agreement.changed?.changes.length) {
+        const changes = agreement.changed.changes;
+        view.review.changes = changes.map(change => change.say);
+        // Top-level properties use the same namespace as part ids. Keep
+        // ambiguous and removed items in the summary, never guess a location.
+        const top = new Set(["title", "date", "from", "to", "currency", "tax", "signers", "cc", "expiresAt", "timeZone", "form"]);
+        const here = new Set(anchorsOf(snapshot.doc).map(anchor => anchor.id));
+        const updated = new Set(changes.flatMap(c => c.at && here.has(c.at) && !top.has(c.at)
+          && (c.change === "added" || c.change === "changed") ? [c.at] : []));
+        if (updated.size) view.review.updated = [...updated];
+      }
       // The fence is named with fresh random letters, so nothing the sender wrote can close it.
       const fence = `SENDER-DOCUMENT-${randomBytes(9).toString("base64url")}`;
       return said(
@@ -1113,10 +1130,13 @@ export function createReaderNotes(options: ReaderNotesOptions) {
       const before = wording(doc), after = kept && wording(kept.wanted);
       const pair = edits.length === 1 && before && after && before.text !== after.text && JSON.stringify({...before,text:after.text}) === JSON.stringify(after)
         ? { before: before.text, after: after.text } : undefined;
+      // A single verified wording replacement already identifies its clause.
+      // Free-form questions and multi-part edits need an explicit anchor.
+      const anchor = about || (pair ? id : undefined);
       const reviewUrl = out?.link ?? link;
       const request = {
         from: doc.from.name, title: doc.title, reviewUrl,
-        send: { link, text, ...(about ? { about } : {}), ...(out ? { change: out.change } : {}),
+        send: { link, text, ...(anchor ? { about: anchor } : {}), ...(out ? { change: out.change } : {}),
           baseRevision: state.rev, requestId: randomBytes(16).toString("hex") },
         ...(pair ? { pair } : {}), changes: edits.map(c => c.say),
         ...(!out && before ? { current: before.text } : {}),

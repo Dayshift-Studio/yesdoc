@@ -1,6 +1,5 @@
-// YesDoc's plain read: fetched once the page is up (writing it the first time
-// takes a few seconds), then drawn with textContent only. The same notes for
-// both sides, including source quotes and any warnings.
+// Fetch the summary independently of signing. Both sides see the same notes,
+// drawn with textContent only. Include source quotes and any warnings.
 const slot = document.querySelector("#plain-read[data-src]");
 
 const el = (tag, className, text) => {
@@ -42,15 +41,40 @@ function side(title, notes) {
 }
 
 async function draw() {
-  let read;
-  try {
-    const response = await fetch(slot.dataset.src, { headers: { accept: "application/json" } });
-    read = await response.json();
-    if (!response.ok) throw new Error(read.error || "YesDoc couldn't read this agreement just now.");
-  } catch (problem) {
-    slot.replaceChildren(el("p", "plain-read-wait", problem.message || "YesDoc couldn't read this agreement just now. Reload the page to try again."));
-    return;
+  if (slot.getAttribute("aria-busy") === "true") return;
+  slot.setAttribute("aria-busy", "true");
+  let retry = slot.querySelector("button");
+  if (retry) {
+    retry.disabled = true;
+    retry.textContent = "Retrying…";
   }
+  try {
+    const response = await fetch(slot.dataset.src, { headers: { accept: "application/json" }, cache: "no-store" });
+    if (!response.ok) throw new Error();
+    const read = await response.json();
+    if (![read.sender, read.signer].every(party =>
+      Array.isArray(party?.notes) && party.notes.every(note => typeof note?.note === "string" && typeof note?.quote === "string")
+    )) throw new Error();
+    render(read);
+  } catch {
+    // Neither an upstream error page nor a provider message belongs in an agreement.
+    if (!retry) {
+      retry = el("button", "link", "Try again");
+      retry.type = "button";
+      retry.addEventListener("click", draw);
+      const line = el("p", "plain-read-wait", "Summary unavailable. ");
+      line.appendChild(retry);
+      slot.replaceChildren(line);
+    } else {
+      retry.disabled = false;
+      retry.textContent = "Try again";
+    }
+  } finally {
+    slot.removeAttribute("aria-busy");
+  }
+}
+
+function render(read) {
   const sides = [read.signer, read.sender].filter((party) => party.notes.length);
   if (!read.summary && !sides.length && !read.aimedAtAi) {
     slot.hidden = true;

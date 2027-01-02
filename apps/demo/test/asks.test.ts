@@ -591,6 +591,45 @@ async function signedBooking(t: Parameters<typeof start>[0]) {
   return { id, business, tool, mailer, service, browser };
 }
 
+test("a signed agreement with a new proposal keeps it distinct from an accepted revision", async t => {
+  const { id, service, tool } = await signedBooking(t);
+  const { doc: current } = await service.doc(id);
+  const { r } = await service.ask(id, { text: "Could we add a second shoot?", about: "shoot" });
+  const changed = { ...current, parts: [...current.parts, { kind: "text" as const, id: "second", text: "Includes one more shoot." }] };
+  await service.proposeChange(id, changed, "Second session proposed.", r);
+  const read = (await tool("read_agreement", { link: "/d/" + id })).structuredContent;
+  assert.deepEqual(read.yourPersonAsked[0].answer, { proposedInRevision: 2 });
+  assert.equal(read.view.review.comments, undefined);
+  assert.deepEqual(read.view.review.updated, ["second"]);
+  assert.equal((await service.state(id)).signed?.n, 1);
+});
+
+test("shared clause replies follow the exact part and revision and never include a private signer request", async t => {
+  const { send, service, tool } = await start(t);
+  const agreement: DocInput = { ...doc(), parts: [
+    { kind: "text", id: "reschedule", text: "Give us 48 hours’ notice." },
+    { kind: "text", id: "date", text: "Give us 48 hours’ notice." },
+  ] };
+  const id = await send(agreement);
+  const read = async () => (await tool("read_agreement", { link: "/d/" + id })).structuredContent;
+  await service.ask(id, { text: "Private request.", signerId: "s1", about: "reschedule" });
+  const { r } = await service.ask(id, { text: "Does Saturday count?", about: "reschedule" });
+  const pending = await read();
+  assert.deepEqual(pending.view.review.comments, [{ at: "reschedule", question: "Does Saturday count?" }]);
+  assert.doesNotMatch(JSON.stringify(pending), /Private request/);
+  await service.replyToAsk(id, r, "Yes, weekends count.");
+  const replied = await read();
+  assert.deepEqual(replied.view.review.comments, [{ at: "reschedule", question: "Does Saturday count?", reply: "Yes, weekends count." }]);
+  await service.revise(id, { ...agreement, date: "2026-12-03", parts: [
+    agreement.parts[1]!, { kind: "text", id: "reschedule", text: "Give us 24 hours’ notice." },
+  ] }, "Updated date and notice period.");
+  const latest = await read();
+  assert.deepEqual(latest.view.review.updated, ["reschedule"]);
+  assert.equal(latest.view.review.comments, undefined);
+  assert.doesNotMatch(JSON.stringify(latest.view), /Private request|Saturday count/);
+  assert.equal((await service.state(id)).asks[0]?.answered?.how, "superseded");
+});
+
 test("a lost connector reply cannot duplicate partial payments or refunds, and new confirmations can record equal amounts", async t => {
   const { id, business, service, mailer, browser } = await signedBooking(t);
   const read = async () => (await business("get_document", { documentId: id })).structuredContent.paymentRevision;

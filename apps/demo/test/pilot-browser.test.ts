@@ -86,15 +86,38 @@ test("the ChatGPT listing gets no agreement, private review link, prompt or refe
     assert.ok((await launch.boundingBox()).y < 600);
   }
   const copy = page.locator("[data-copy-example]");
+  const next = page.locator("#copy-next");
+  assert.ok(!await next.isVisible());
   await copy.click();
   await page.getByText("Copied", { exact: true }).waitFor();
+  assert.match(await next.innerText(), /In ChatGPT, choose @YesDoc and paste/);
+  await checkLink(next.getByRole("link", { name: "ChatGPT" }));
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await fits();
+  }
   const prompt = await page.locator("body").getAttribute("data-copied");
   assert.ok(prompt.includes("Don’t save or send it.") && prompt.includes("Quote Erin"));
+  assert.match(prompt, /fictional CAD quote.*example\.test/);
+  assert.doesNotMatch(prompt, /private-test|https?:/);
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("Clipboard blocked"); }; });
   await copy.click();
   const fallback = page.getByLabel("Copy the example prompt");
   await fallback.waitFor();
   assert.equal(await fallback.inputValue(), prompt);
+  assert.match(await next.innerText(), /^Copy the text above/);
+  assert.ok(await fallback.evaluate((el: HTMLTextAreaElement) => document.activeElement === el && el.selectionEnd === el.value.length));
+  // Do not show stale instructions if permission arrives after leaving a sample.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => new Promise<void>(resolve => {
+      window.addEventListener("copied", () => resolve(), { once: true });
+    });
+  });
+  await copy.click();
+  await page.locator("[data-example='1']").click();
+  await page.evaluate(() => window.dispatchEvent(new Event("copied")));
+  assert.ok(!await next.isVisible());
+  assert.ok(!await fallback.isVisible());
   await checkLink(launch);
   const { docId } = await service.create(sampleDoc("2026-12-01"));
   await page.goto(base + "/d/" + docId);
@@ -105,7 +128,7 @@ test("the ChatGPT listing gets no agreement, private review link, prompt or refe
   const review = await page.getByLabel("Open agreement link in ChatGPT").getAttribute("href");
   assert.equal(new URL(review).searchParams.get("q"), "https://yesdoc.app/d/" + docId);
   await checkLink(page.getByRole("link", { name: "Get YesDoc for ChatGPT" }));
-  assert.deepEqual(visits, [listing, listing]);
+  assert.deepEqual(visits, [listing, listing, listing]);
   assert.equal(mailer.sent.length, 0);
 });
 

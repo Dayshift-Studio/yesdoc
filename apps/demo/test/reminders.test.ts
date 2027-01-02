@@ -14,10 +14,30 @@ import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore 
 
 import { termReviews } from "../../../packages/core/src/term-actions.ts";
 import { createApp } from "../src/app.ts";
+import { cameBack, invitationRound, updateDelivery } from "../src/delivery.ts";
 import { memoryDocIndex, sqliteDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
 import { dueAfter, nextDue } from "../src/reminders.ts";
 import { holdsPayReminders, holdsReminders, holdsTermDates, holdsUnsigned } from "./reminders-store.ts";
+
+test("a partial retry or another bounce preserves earlier signers’ provider keys across an upgrade", () => {
+  const old = { rev: 2, failed: ["first", "second"], bounces: 2 };
+  const next = (row: ReturnType<typeof updateDelivery>, id: string) => invitationRound(row, 2, id, false);
+  assert.equal(next(old, "second"), 2);
+  const retried = updateDelivery(old, { rev: 2, attempted: ["first"], rounds: [{ signer: "first", round: 2 }], failed: [] });
+  assert.deepEqual(retried.failed, ["second"]);
+  assert.equal(next(retried, "second"), 2, "never reuse the first, already returned invitation");
+  const newer = updateDelivery(old, { rev: 2, bounced: "third", at: 100 });
+  assert.equal(next(newer, "second"), 2, "another signer’s failure must not change the retry key");
+  assert.equal(next(newer, "third"), 1);
+  assert.equal(next(newer, "fourth"), 0);
+  assert.equal(cameBack(newer, "third"), true);
+  assert.equal(cameBack(newer, "second"), false, "an old shared count does not prove which email came back");
+  assert.equal(cameBack(old, "first"), false);
+  assert.equal(invitationRound(newer, 3, "second", false), 0, "new revision");
+  const legacyReceipt = updateDelivery(old, { rev: 2, attempted: ["first", "second"], failed: [] });
+  assert.deepEqual(legacyReceipt.failed, [], "in-flight receipts without per-signer rounds still clear the old failures");
+});
 
 test("a due reminder goes to one run only in the local indexes", async () => {
   await holdsReminders(memoryDocIndex());
@@ -711,9 +731,13 @@ test("the sender hears when an email comes back, and can try again", async (t) =
     assert.equal((await post(event)).status, 200);
   assert.deepEqual(heard(k), []);
 
-  assert.equal((await post(bounced(invite.tags))).status, 200);
-  assert.equal((await post(bounced(invite.tags), { id: "msg_2" })).status, 200);
-  assert.deepEqual(heard(k), ["Sam Okafor didn’t get Deck repair"]);
+  assert.equal((await post(bounced({ ...invite.tags, round: "1oops" }))).status, 200);
+  assert.deepEqual(heard(k), []);
+  const reports = await Promise.all([post(bounced(invite.tags)), post(bounced(invite.tags), { id: "msg_2" })]);
+  assert.deepEqual(reports.map(r => r.status), [200, 200]);
+  assert.deepEqual(heard(k), ["Email to Sam Okafor came back — Deck repair"]);
+  assert.match(k.mailer.sent.at(-1)!.idempotencyKey!, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(k.mailer.sent.at(-1)!.text, /haven’t seen/);
   assert.match(k.mailer.sent.at(-1)!.text, /sam@example\.test came back/);
   assert.deepEqual((await k.docs.delivery(k.documentId))!.failed, ["sam"]);
 
@@ -728,10 +752,26 @@ test("the sender hears when an email comes back, and can try again", async (t) =
   assert.notEqual(again!.idempotencyKey, invite.idempotencyKey, "Resend would answer a repeated key without sending");
   assert.deepEqual((await k.docs.delivery(k.documentId))!.failed, []);
 
-  // Once they have signed, or the agreement moved on, old news changes nothing.
-  await k.service.withdraw(k.documentId);
+  assert.equal(again!.tags?.round, "1");
   assert.equal((await post(bounced(invite.tags), { id: "msg_3" })).status, 200);
+  assert.deepEqual((await k.docs.delivery(k.documentId))!.failed, [], "a delayed duplicate cannot reopen a successful retry");
   assert.equal(heard(k).length, 1);
+
+  // If the sender notice fails, return a retryable response. A second callback
+  // for the same email can finish the notice without counting another bounce.
+  k.breakMail(true);
+  const notice = bounced(again!.tags, "email.suppressed");
+  assert.equal((await post(notice)).status, 503);
+  assert.deepEqual((await k.docs.delivery(k.documentId))!.failed, ["sam"]);
+  k.breakMail(false);
+  assert.equal((await post(notice)).status, 200);
+  assert.equal((await post(notice)).status, 200);
+  assert.equal(heard(k).length, 2);
+  assert.equal((await k.docs.delivery(k.documentId))!.bounces, 2);
+  const other = k.mailer.sent.find(one => one.to === kitSigner.email)!;
+  await k.service.withdraw(k.documentId);
+  assert.equal((await post(bounced(other.tags, "email.failed"))).status, 200);
+  assert.equal(heard(k).length, 2);
 });
 
 test("a revision proposed in chat gives its total, and warns that signatures already given are lost", async (t) => {

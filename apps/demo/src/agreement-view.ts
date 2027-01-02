@@ -17,6 +17,7 @@
 // Everything the sender wrote is set as text, never as markup.
 
 import { cardMark } from "./card-frame.ts";
+import { CLAUSE_SCRIPT, CLAUSE_STYLE } from "./clause-review.ts";
 import { CARD_CAPABILITIES, HOST_SCRIPT, HOST_STYLE } from "./card-host.ts";
 import { SENDER_SCRIPT, SENDER_STYLE } from "./sender-card.ts";
 import { REQUEST_SCRIPT, REQUEST_STYLE } from "./request-card.ts";
@@ -34,7 +35,11 @@ export type AgreementView = {
   from: string;
   sub: string;
   /** Public suggestions only. Verified private requests stay on the signing page. */
-  review?: { revision: number; waiting: number; currency: string; changes?: string[] };
+  review?: {
+    revision: number; waiting: number; currency: string; changes?: string[];
+    updated?: string[];
+    comments?: { at: string; question: string; reply?: string }[];
+  };
   /** One or more signatures fix the choices even when signing happens on the page. */
   progress?: { signed: number; total: number };
   senderRevision?: number;
@@ -61,6 +66,8 @@ export type AgreementView = {
   notes?: { summary?: string; at: Record<string, { flag: "attention" | "info"; note: string; n?: number; phrase?: string; ask?: string }[]> };
   /** Set when the sender is looking: the page is then a preview of what their client sees. */
   sender?: true;
+  /** Only an authenticated sender sees a failed invitation and its address. */
+  deliveryIssue?: { documentId: string; bounced: boolean; signers: { id: string; name: string; email: string }[]; page: string };
   /** Answers the sender does not allow, in sentences. */
   problems: string[];
   /** The answers as the server kept them. The page sends them back, changed. */
@@ -281,6 +288,11 @@ input[type=radio], input[type=checkbox] { accent-color: var(--hand); }
 .signed-by { margin: 4px 0 16px; padding-top: 8px; border-top: 1px solid var(--color-border-secondary, light-dark(#c9c4b6, #4a4a46)); }
 .signed-by .mark { display: block; width: 100%; max-width: 320px; aspect-ratio: 10 / 3; color: var(--color-text-primary, light-dark(#16203a, #ecebe6)); border-bottom: 1px solid currentColor; }
 .signed-by p { margin: 4px 0 0; }
+.delivery-issue { margin: 14px 0 4px; }
+.delivery-issue p { padding-left: 12px; border-left: 3px solid #e2ad36; }
+.delivery-issue span { display:block; overflow-wrap:anywhere; }
+.recipient:has(> .delivery-issue) .letter-state { color: light-dark(#724200, #ffdb89); background: light-dark(#fff1cd,#463620); }
+.delivery-issue + .full summary { font-weight:600; cursor:pointer; padding:10px 0; }
 .notice, .closed, .problems { border-radius: var(--border-radius-md, 8px); padding: 8px 12px; margin: 0 0 12px; background: var(--color-background-secondary, light-dark(#f3f0e8, #2a2a28)); }
 .problems { background: var(--color-background-danger, light-dark(#fdece4, #3d2219)); }
 .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--color-border-secondary, light-dark(#e4e0d5, #333330)); }
@@ -812,7 +824,7 @@ const SCRIPT = `
         var want = String(one.phrase).toLowerCase();
         var walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null);
         for (var t = walk.nextNode(); t; t = walk.nextNode()) {
-          if (t.parentNode && /^(TEXTAREA|OPTION|BUTTON|MARK)$/.test(t.parentNode.nodeName)) continue;
+          if (t.parentElement && t.parentElement.closest("textarea,option,button,mark,.clause-extra,.clause-updated")) continue;
           var at = t.nodeValue.toLowerCase().indexOf(want);
           if (at < 0) continue;
           var hit = t.splitText(at);
@@ -884,6 +896,7 @@ const SCRIPT = `
         if (item.features) what.appendChild(features(item.features));
         line.append(what, el("span", item.on ? "amount" : "soft", item.on ? item.amount : "Excluded"));
         box.appendChild(line);
+        clause(line, item);
         return;
       }
       if (item.pick === "one" && item.group) {
@@ -896,7 +909,9 @@ const SCRIPT = `
           return groups[item.group].appendChild(card(item));
         }
       }
-      box.appendChild(row(item));
+      var priced = row(item);
+      box.appendChild(priced);
+      clause(priced, item);
     });
     return box;
   }
@@ -972,8 +987,9 @@ const SCRIPT = `
   }
   function card(item) {
     // Keep the editable quantity outside the radio's label.
-    var box = el(item.qty ? "div" : "label", "card" + (item.on ? " on" : ""));
-    var choice = item.qty ? box.appendChild(el("label")) : box;
+    var separate = item.qty || (view.review && !view.closed);
+    var box = el(separate ? "div" : "label", "card" + (item.on ? " on" : ""));
+    var choice = separate ? box.appendChild(el("label")) : box;
     var name = el("span", "name");
     name.appendChild(picker(item));
     name.appendChild(el("span", "", item.text));
@@ -981,6 +997,7 @@ const SCRIPT = `
     choice.appendChild(el("span", "amount", item.amount));
     if (item.features) choice.appendChild(features(item.features));
     if (item.qty) box.appendChild(qty(item));
+    clause(box, item);
     return box;
   }
   function ask(part) {
@@ -1059,6 +1076,7 @@ const SCRIPT = `
       line.appendChild(what);
       line.appendChild(el("span", "amount", step.amount || ""));
       box.appendChild(line);
+      clause(line, step);
     });
     return box;
   }
@@ -1533,9 +1551,9 @@ const SCRIPT = `
     var previousDetails = sameRevision && v.receipt && v.pdfUrl && view.pdfUrl === v.pdfUrl && view.sender === v.sender
       ? root.querySelector(".full[open] .terms") : null;
     var firstSignature = locked && !(view && (view.progress || (view.sign && view.sign.locked)));
-    if (!sameRevision || v.closed || firstSignature) draft = null;
+    if (!sameRevision || v.closed || firstSignature) { draft = null; questions.clear(); }
     if (sameRevision && v.review && !v.review.changes && view.review.changes)
-      v = Object.assign({}, v, { review: Object.assign({}, v.review, { changes: view.review.changes }) });
+      v = Object.assign({}, v, { review: Object.assign({}, v.review, { changes: view.review.changes, updated: view.review.updated }) });
     if (!sameRevision || firstSignature) acks = {};
     if (!sameRevision || v.closed || locked) invalidQty.clear();
     // An older preview may arrive while the reader is still typing. Keep the
@@ -1582,18 +1600,43 @@ const SCRIPT = `
     var revision = v.review && v.review.revision > 1 ? "Revision " + v.review.revision : "";
     var receipt = v.closed && !demoMode && v.receipt;
     var progress = v.progress ? v.progress.signed + " of " + v.progress.total + " signed" : "";
-    var standard = !!receipt || !!(v.closed && !demoMode) || !!(v.review && !look && !v.sign);
+    var delivery = v.sender && !v.closed && v.deliveryIssue;
+    var standard = !!delivery || !!receipt || !!(v.closed && !demoMode) || !!(v.review && !look && !v.sign);
     root.classList.toggle("receipt", !!receipt);
     root.classList.toggle("recipient", standard);
     if (standard) {
       var detail = inWords(v.sub).replace(/^for /, "For ");
       if (receipt) detail = v.sub.replace(/^for /, "For ").replace(/ · \\d{4}-\\d\\d-\\d\\d$/, "") + " · " + calendarDay(receipt.date);
       if (progress && revision) detail += " · " + revision;
-      head = letter(v, v.closedState || (v.closed ? "Signed" : progress || revision || "For review"), false, null, detail);
+      head = delivery ? letter(v, delivery.bounced ? "Email returned" : "Check delivery", false, null, progress || detail)
+        : letter(v, v.closedState || (v.closed ? "Signed" : progress || revision || "For review"), false, null, detail);
     } else head.appendChild(el("p", "soft", [inWords(v.sub).replace(/^for /, "For "), revision, progress].filter(Boolean).join(" · ")));
     root.appendChild(head);
     if (v.closed && !receipt) root.appendChild(el("p", "closed", v.closed));
-    var contents = receipt ? el("div", "terms") : root;
+    if (delivery) {
+      var issue = el("section", "delivery-issue");
+      delivery.signers.forEach(function (one) {
+        var contact = el("p");
+        contact.append(el("strong", "", one.name), el("span", "soft", one.email));
+        issue.appendChild(contact);
+      });
+      var correct = el("button", "", "Correct address");
+      correct.type = "button";
+      correct.onclick = function () {
+        correct.disabled = true;
+        sayInChat("Help me correct the invitation address.", "Check delivery again with get_document for " + v.deliveryIssue.documentId + ". Ask for the correct address, then show me the revision for review. Do not send anything.").then(function () {
+          correct.disabled = false;
+        }, function () {
+          correct.replaceWith(el("span", "", "Ask in chat to correct the address."));
+          size();
+        });
+      };
+      var check = el("button", "plain", "Review delivery");
+      check.type = "button";
+      check.onclick = function () { openUrl(v.deliveryIssue.page); };
+      root.appendChild(issue);
+    }
+    var contents = receipt || delivery ? el("div", "terms") : root;
     if (v.review && v.review.changes && v.review.changes.length && !v.closed) {
       var delta = el("details", "revision");
       delta.open = v.review.changes.length <= 2 && v.review.changes.join("").length < 240;
@@ -1602,7 +1645,8 @@ const SCRIPT = `
       root.appendChild(delta);
     }
     if (v.review && v.review.waiting && !v.closed) {
-      root.appendChild(el("p", "notice", "Waiting for a reply. Pending requests aren’t part of these terms."));
+      var waiting = el("p", "notice", "Waiting for a reply. Pending requests aren’t part of these terms.");
+      root.appendChild(waiting);
     }
     if (v.agent) root.appendChild(el("p", "agent soft", v.agent));
     if (Array.isArray(v.problems) && v.problems.length) {
@@ -1651,6 +1695,8 @@ const SCRIPT = `
         part.steps.forEach(function (step) { if (step.id) side.appendChild(notesOn(step.id, step.text)); });
       }
       else main.appendChild(ask(part));
+      if (part.kind !== "heading" && part.kind !== "lines" && (part.kind !== "schedule" || !part.steps.some(function (step) { return step.id; })))
+        clause(main, part);
       side.appendChild(notesOn(part.id));
       var ids = [part.id];
       if (part.kind === "lines") part.items.forEach(function (item) { ids.push(item.id); });
@@ -1661,6 +1707,14 @@ const SCRIPT = `
       block.appendChild(side);
       (part.kind === "notice" ? root : contents).appendChild(block);
     });
+    if (waiting && root.querySelectorAll(".clause-post.pending").length === v.review.waiting) waiting.remove();
+    if (delivery) {
+      var preview = el("details", "full");
+      preview.append(el("summary", "", "Agreement details"), contents);
+      preview.addEventListener("toggle", size);
+      root.appendChild(preview);
+      contents.querySelectorAll("input, select, textarea").forEach(function (field) { field.disabled = true; });
+    }
     if (receipt) {
       root.appendChild(receiptPanel(receipt));
       var full = el("details", "full");
@@ -1710,7 +1764,12 @@ const SCRIPT = `
       foot.appendChild(go);
     } else
   /* end of signing in the card */
-    if (v.review && !v.closed && canOpen) {
+    if (delivery) {
+      foot.classList.add("review-actions");
+      var actions = el("div", "go");
+      actions.append(check, correct);
+      foot.appendChild(actions);
+    } else if (v.review && !v.closed && canOpen) {
       var hint = left ? left + (left === 1 ? " question left." : " questions left.") + " Your answers carry over to YesDoc." : "You’ll verify your email on YesDoc.";
       reviewActions(foot, v, opener(left ? "Finish on YesDoc" : "Continue to sign"), hint);
     } else {
@@ -1788,6 +1847,7 @@ const SCRIPT = `
   }
   window.addEventListener("resize", function () { if (view) floatNotes(); });
   ${HOST_SCRIPT}
+  ${CLAUSE_SCRIPT}
   ${REQUEST_SCRIPT}
   ${SENDER_SCRIPT}
   // Once the server has withdrawn this link, a replay of the original
@@ -1803,6 +1863,7 @@ const SCRIPT = `
     view = null;
     senderSession = null;
     draft = null;
+    questions.clear();
     folds = null;
     root.className = "recipient";
     root.style.minHeight = "";
@@ -1932,7 +1993,7 @@ export function agreementCardHTML(extraScript = "", extraStyle = "") {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YesDoc agreement</title>
-<style>${CARD_STYLE}${STYLE}${REQUEST_STYLE}${SENDER_STYLE}${HOST_STYLE}html.beside body { padding: calc(16px + var(--safe-top, 0px)) calc(16px + var(--safe-right, 0px)) calc(16px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px)); }${extraStyle}</style>
+<style>${CARD_STYLE}${STYLE}${CLAUSE_STYLE}${REQUEST_STYLE}${SENDER_STYLE}${HOST_STYLE}html.beside body { padding: calc(16px + var(--safe-top, 0px)) calc(16px + var(--safe-right, 0px)) calc(16px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px)); }${extraStyle}</style>
 </head>
 <body>
 ${CARD_ART}

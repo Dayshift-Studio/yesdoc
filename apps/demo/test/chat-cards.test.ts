@@ -28,7 +28,8 @@ async function setup(t: TestContext, mcpSigning?: "page") {
   const from = "Office <office@example.test>";
   const service = new SigningService({ store, now, sealKey: fileSealKey({ dir }), sender: mailCodeSender(mailer, { from }) });
   const connectorKey = "a-secret-just-for-this-local-test";
-  server.on("request", createApp({ service, store, mcpSigning, demo: false, docs: memoryDocIndex(), businessKey: "a-local-business-key", connectorKey, publicUrl, now, links: { mailer, from }, proposals: memoryProposals() }));
+  const docs = memoryDocIndex();
+  server.on("request", createApp({ service, store, mcpSigning, demo: false, docs, businessKey: "a-local-business-key", connectorKey, publicUrl, now, links: { mailer, from }, proposals: memoryProposals() }));
   let id = 0;
   const rpc = async (method: string, params: object = {}) => {
     const response = await fetch(publicUrl + "/mcp", {
@@ -55,7 +56,7 @@ async function setup(t: TestContext, mcpSigning?: "page") {
     assert.ok(!sent.isError, sent.content[0].text);
     return sent;
   };
-  return { rpc, call, service, propose, send, mailer, later: (hours: number) => { at = new Date(at.getTime() + hours * 3600_000); } };
+  return { rpc, call, service, docs, propose, send, mailer, later: (hours: number) => { at = new Date(at.getTime() + hours * 3600_000); } };
 }
 
 /** The served card in a frame, with a stand-in chat that can open it beside the conversation. */
@@ -218,6 +219,40 @@ test("a reminder goes only to a waiting signer, on a yes, for the version read, 
   assert.equal(mailer.sent.length, 2);
 });
 
+test("the sender can check a failed address in chat without giving it to the reader or sending a reminder", async t => {
+  const kit = await setup(t);
+  const { documentId, link } = (await kit.send("Wedding day coverage")).structuredContent;
+  kit.later(25);
+  await kit.docs.recordDelivery(documentId, { rev: 1, bounced: "sam", round: 0, at: Date.now() });
+  const refused = await kit.call("send_reminder", { documentId, revision: 1, confirmed: true });
+  assert.equal(refused.structuredContent.code, "delivery_failed");
+  const list = (await kit.call("list_documents"))._meta["yesdoc/card"];
+  assert.equal(list.rows[0].tone, "needs");
+  assert.equal(list.rows[0].remind, undefined);
+  const read = await kit.call("read_agreement", { link });
+  assert.ok(read.structuredContent?.view);
+  assert.doesNotMatch(JSON.stringify(read), /sam@example\.test|deliveryIssue|#delivery/);
+  const result = await kit.call("get_document", { documentId });
+  const card = await draw(t, kit, "get_document", result);
+  if (!card) return;
+  await card.app.locator(".delivery-issue").getByText(/sam@example\.test/).waitFor();
+  await card.app.getByText("Email returned", { exact:true }).waitFor();
+  assert.equal(await card.button(/client’s page/).count(), 0);
+  assert.equal(await card.app.locator(".foot button:not(.plain)").innerText(), "Correct address");
+  assert.ok(await card.app.locator("body").evaluate((b: HTMLElement) => b.scrollWidth <= b.clientWidth));
+  await card.app.getByText("Agreement details").click();
+  await card.app.getByText("Photography", { exact:true }).waitFor();
+  await card.app.getByText("Agreement details").click();
+  await card.button("Correct address").click();
+  await card.page.waitForFunction(() => (window as any).lastAction === "ui/message");
+  assert.deepEqual(card.said.map(([method]) => method), ["ui/update-model-context", "ui/message"]);
+  assert.match(card.said[0][1].content[0].text, /Do not send anything/);
+  assert.ok(card.said[0][1].content[0].text.includes(documentId));
+  assert.doesNotMatch(JSON.stringify(card.said), /sam@example|https?:/);
+  assert.deepEqual(card.calls, []);
+  assert.equal(kit.mailer.sent.length, 1);
+});
+
 test("the list shows what is out, reminds on the second press and picks one up in the chat", async t => {
   const kit = await setup(t);
   for (const title of ["One", "Two", "Three", "Four", "Five", "Six", "Seven"]) await kit.send(title);
@@ -231,7 +266,13 @@ test("the list shows what is out, reminds on the second press and picks one up i
   const sent = kit.mailer.sent.length;
   await card.button("Remind Sam Okafor about Seven").click();
   assert.equal(kit.mailer.sent.length, sent);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  card.host.override = async name => { if (name === "send_reminder") await gate; };
   await card.button("Email Sam Okafor?").click();
+  await card.button("Sending…").waitFor();
+  assert.equal(await card.button("Coming up").isDisabled(), true);
+  release();
   await card.button("Reminded").waitFor();
   assert.equal(kit.mailer.sent.length, sent + 1);
   await card.button("Show all 7").click();
@@ -470,11 +511,42 @@ test("a replay of the hosted review never resets a choice or an open change draf
   assert.deepEqual(c.calls, ["try_answers"]);
 });
 
+test("the small speech bubble asks in this chat, surviving a price refresh without selecting or sending", async t => {
+  const c = await reviewWithChoice(t);
+  if (!c) return;
+  const sent = c.kit.mailer.sent.length;
+  const bubble = c.button("Ask in chat about Album");
+  assert.equal(await bubble.count(), 1);
+  await bubble.click();
+  assert.equal(await c.album.isChecked(), false);
+  const input = c.app.getByRole("textbox", { name: "Question about Album" });
+  await input.fill("Does the album include shipping?");
+  await c.page.evaluate(() => (window as any).replay());
+  assert.equal(await input.inputValue(), "Does the album include shipping?");
+  await c.album.check();
+  await c.app.getByText("$4,950.00").first().waitFor();
+  assert.equal(await input.inputValue(), "Does the album include shipping?");
+  await c.app.getByRole("button", { name: "Ask in chat", exact: true }).click();
+  await input.waitFor({ state: "detached" });
+  assert.equal(c.said.length, 1);
+  assert.equal(c.said[0][0], "ui/message");
+  const prompt = c.said[0][1].content[0].text;
+  assert.ok(prompt.includes("Does the album include shipping?") && prompt.includes(c.id));
+  assert.match(prompt, /revision 1, part "album"/);
+  assert.doesNotMatch(prompt, /\/notes\//);
+  assert.deepEqual(c.calls, ["try_answers"]);
+  assert.equal((await c.kit.service.state(c.id)).asks.length, 0);
+  assert.equal(c.kit.mailer.sent.length, sent);
+  assert.equal(await c.album.isChecked(), true);
+});
+
 test("a slow price refresh cannot replace another agreement delivered in the same frame", async t => {
   const c = await reviewWithChoice(t);
   if (!c) return;
   const { documentId } = (await c.kit.send("Second shoot")).structuredContent;
   const second = await c.kit.call("read_agreement", { link: "/d/" + documentId });
+  await c.button("Ask in chat about Album").click();
+  await c.app.getByRole("textbox", { name: "Question about Album" }).fill("Only for this reader");
   let resume!: () => void;
   const gate = new Promise<void>(resolve => { resume = resolve; });
   c.host.override = async (name, args) => { const response = await c.kit.call(name, args); await gate; return response; };
@@ -488,6 +560,8 @@ test("a slow price refresh cannot replace another agreement delivered in the sam
   await c.page.waitForFunction(() => (window as any).lastReply === "try_answers");
   assert.equal(await c.app.getByText("Second shoot").count(), 1);
   assert.equal(await c.album.count(), 0);
+  assert.equal(await c.app.locator(".clause-editor").count(), 0);
+  assert.equal(c.said.length, 0);
 });
 
 test("a withdrawal closes the hosted reader on the next price check, even after replay", async t => {
@@ -627,6 +701,53 @@ test("an empty desk can refresh, stays current on host replay and reports one in
   await card.button("Refresh").click();
   await card.app.getByText(/Couldn’t refresh/).waitFor();
   assert.equal(await item.isVisible(), true);
+});
+
+test("status and dates share one card and fetch fresh results without carrying over reminder consent", async t => {
+  const kit = await setup(t);
+  await kit.send("First appointment");
+  kit.later(25);
+  const card = await draw(t, kit, "list_documents", await kit.call("list_documents", { limit: 8 }));
+  if (!card) return;
+  const queries: object[] = [];
+  card.host.override = (_name, args) => { queries.push(args); };
+  await card.button("Remind Sam Okafor about First appointment").click();
+  await card.button("Email Sam Okafor?").waitFor();
+  await card.button("Coming up").click();
+  await card.app.getByRole("heading", { name: "Coming up" }).waitFor();
+  await card.page.evaluate(() => (window as any).replay());
+  await card.app.getByText(/Next 30 days/).waitFor();
+  await kit.propose("Studio rental");
+  await card.button("Agreements").click();
+  await card.app.getByText("Studio rental").waitFor();
+  assert.equal(await card.button("Email Sam Okafor?").count(), 0);
+  assert.equal(await card.button("Remind Sam Okafor about First appointment").count(), 1);
+  assert.deepEqual(card.calls, ["coming_up", "list_documents"]);
+  assert.deepEqual(queries, [{ days: 30 }, { limit: 8 }]);
+  assert.equal(kit.mailer.sent.length, 1);
+  assert.equal(card.said.length, 0);
+  assert.ok(await card.app.locator("body").evaluate((body: HTMLElement) => body.scrollWidth <= body.clientWidth));
+
+  // A response for another date range isn't the view the sender requested.
+  card.host.override = () => kit.call("coming_up", { days: 7 });
+  await card.button("Coming up").click();
+  await card.app.getByText(/Couldn’t switch/).waitFor();
+  assert.equal(await card.app.getByText("Studio rental").count(), 1);
+});
+
+test("a partial scan never clears the sender’s queue or implies no dates are due", async t => {
+  const kit = await setup(t);
+  await kit.docs.add("a".repeat(22), new Date().toISOString());
+  const desk = await kit.call("list_documents");
+  assert.equal(desk.structuredContent.unreadable.length, 1);
+  assert.match(desk._meta["yesdoc/card"].sub, /couldn’t be read/);
+  assert.equal(desk._meta["yesdoc/card"].empty.say, undefined);
+  const out = await kit.call("list_documents", { awaitingSignature: true });
+  assert.doesNotMatch(out._meta["yesdoc/card"].empty.line, /Nobody/);
+  assert.equal(out._meta["yesdoc/card"].other, undefined);
+  const dates = await kit.call("coming_up");
+  assert.doesNotMatch(JSON.stringify(dates), /Nothing is due/);
+  assert.match(dates.content[0].text, /couldn’t be read/);
 });
 
 test("refreshing after the last filtered result disappears leaves a usable list", async t => {
@@ -778,6 +899,9 @@ test("what is coming up is drawn by date, and pressing one opens its agreement",
   if (!card) return;
   await card.app.getByRole("heading", { name: "Coming up" }).waitFor();
   assert.equal(await card.app.locator(".leaf b").innerText(), String(Number(soon.slice(8, 10))));
+  await card.button("Agreements").click();
+  await card.app.getByRole("heading", { name: "Your agreements" }).waitFor();
+  await card.button("Coming up").click();
   await card.button(/Expires unsigned/).click();
   for (let n = 0; n < 40 && card.said.length < 2; n++) await card.page.waitForTimeout(50);
   assert.match(JSON.stringify(card.said), /Show me “Studio rental” for Sam Okafor/);
