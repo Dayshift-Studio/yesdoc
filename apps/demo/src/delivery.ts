@@ -33,21 +33,24 @@ function atRevision(before: Delivery, rev: number): Delivery {
   return { ...shared, rev, failed: [] };
 }
 
-/** Distinguish a reported failure from a send with no known outcome. */
+/** The first per-signer write must carry over every *other* outstanding
+ * retry key too. A pre-upgrade shared count tells us the key, not whose
+ * email bounced. Leave their notices unset until the provider confirms. */
+function attempts(delivery: Delivery): Invitation[] {
+  if (delivery.invitations) return delivery.invitations;
+  const round = delivery.bounces ?? 0;
+  return round ? delivery.failed.map(signer => ({ signer, round })) : [];
+}
+
 export function cameBack(delivery: Delivery | undefined, signer: string) {
-  return delivery?.invitations
-    ? delivery.invitations.some(one => one.signer === signer && one.notice !== undefined)
-    : Boolean(delivery?.bounces);
+  return delivery?.invitations?.some(one => one.signer === signer && one.notice !== undefined) ?? false;
 }
 
 /** An uncertain send retries the same provider key. Only a confirmed bounce
  * or an explicitly new reminder starts a new round, for this signer alone. */
 export function invitationRound(before: Delivery | undefined, rev: number, signer: string, reminder: boolean) {
-  const current = before?.rev === rev ? before : undefined;
-  const one = current?.invitations?.find(i => i.signer === signer);
-  // Delivery rows predating per-signer tags used a shared bounce counter.
-  const legacy = !current?.invitations && current?.failed.includes(signer) ? current.bounces : undefined;
-  return (one?.round ?? legacy ?? 0) + (reminder || one?.notice !== undefined ? 1 : 0);
+  const one = before?.rev === rev ? attempts(before).find(i => i.signer === signer) : undefined;
+  return (one?.round ?? 0) + (reminder || one?.notice !== undefined ? 1 : 0);
 }
 
 export function updateDelivery(previous: Delivery | undefined, event: DeliveryUpdate): Delivery {
@@ -62,7 +65,7 @@ export function updateDelivery(previous: Delivery | undefined, event: DeliveryUp
   if ("bounced" in event) {
     if (event.rev < before.rev) return before;
     const current = atRevision(before, event.rev);
-    const invitations = current.invitations ?? [];
+    const invitations = attempts(current);
     const { bounced: signer, round = 0, at = 0 } = event;
     const last = invitations.find(i => i.signer === signer);
     if (last && last.round > round) return before;
@@ -86,7 +89,7 @@ export function updateDelivery(previous: Delivery | undefined, event: DeliveryUp
     const last = result.invitations?.find(i => i.signer === signer);
     // A signed provider callback can beat our own acceptance receipt.
     if (last && (last.round > round || (last.round === round && last.notice !== undefined))) continue;
-    if (round) result.invitations = [...(result.invitations ?? []).filter(i => i !== last), { signer, round }];
+    if (round) result.invitations = [...attempts(result).filter(i => i.signer !== signer), { signer, round }];
     if (event.failed.includes(signer)) failed.add(signer);
     else failed.delete(signer);
   }

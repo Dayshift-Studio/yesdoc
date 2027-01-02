@@ -14,10 +14,30 @@ import { fileSealKey, mailCodeSender, memoryMailer, SigningService, SqliteStore 
 
 import { termReviews } from "../../../packages/core/src/term-actions.ts";
 import { createApp } from "../src/app.ts";
+import { cameBack, invitationRound, updateDelivery } from "../src/delivery.ts";
 import { memoryDocIndex, sqliteDocIndex } from "../src/docs.ts";
 import { memoryProposals } from "../src/proposals.ts";
 import { dueAfter, nextDue } from "../src/reminders.ts";
 import { holdsPayReminders, holdsReminders, holdsTermDates, holdsUnsigned } from "./reminders-store.ts";
+
+test("a partial retry or another bounce preserves earlier signers’ provider keys across an upgrade", () => {
+  const old = { rev: 2, failed: ["first", "second"], bounces: 2 };
+  const next = (row: ReturnType<typeof updateDelivery>, id: string) => invitationRound(row, 2, id, false);
+  assert.equal(next(old, "second"), 2);
+  const retried = updateDelivery(old, { rev: 2, attempted: ["first"], rounds: [{ signer: "first", round: 2 }], failed: [] });
+  assert.deepEqual(retried.failed, ["second"]);
+  assert.equal(next(retried, "second"), 2, "never reuse the first, already returned invitation");
+  const newer = updateDelivery(old, { rev: 2, bounced: "third", at: 100 });
+  assert.equal(next(newer, "second"), 2, "another signer’s failure must not change the retry key");
+  assert.equal(next(newer, "third"), 1);
+  assert.equal(next(newer, "fourth"), 0);
+  assert.equal(cameBack(newer, "third"), true);
+  assert.equal(cameBack(newer, "second"), false, "an old shared count does not prove which email came back");
+  assert.equal(cameBack(old, "first"), false);
+  assert.equal(invitationRound(newer, 3, "second", false), 0, "new revision");
+  const legacyReceipt = updateDelivery(old, { rev: 2, attempted: ["first", "second"], failed: [] });
+  assert.deepEqual(legacyReceipt.failed, [], "in-flight receipts without per-signer rounds still clear the old failures");
+});
 
 test("a due reminder goes to one run only in the local indexes", async () => {
   await holdsReminders(memoryDocIndex());
